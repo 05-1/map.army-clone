@@ -76,6 +76,10 @@ Units fight when they have a **unit template** (Combat > Unit templates): max st
 (Combat > Weapons: attacks, AP, range, indirect). A unit gets its template from its properties ("Unit template"), from its tech item, or by
 matching the template's NATO symbol or graphic. Squadrons and naval units take no part in ground combat (see Air combat).
 
+- **Real-world presets:** Combat > Unit templates > "Start from a real unit…" (tanks, IFVs, infantry, artillery, rocket and missile
+  launchers, air defence, early-warning radars, air bases, carriers, destroyers) fills the template and creates the weapons it carries;
+  Combat > Weapons > "Start from a real weapon…" for a single weapon. Rounded public figures on the game's scale (a battalion = 1000
+  strength, armor 1 for infantry to ~32 for the best tanks), all editable. Several share a NATO symbol, so link them through tech items.
 - **Players** pick a target per weapon on their own units (unit details > Pick target, then click the enemy), or leave it empty to return fire
   when attacked. An engaged unit cannot move; ticking **Retreat** lets it leave after one parting round of enemy fire.
 - **Damage** per weapon per round: `Attacks − Armor × (Armor − AP) / AP` (armor 0 = attacks; AP 0 = 0; kept between 0 and 1.5 × attacks),
@@ -218,6 +222,7 @@ Nothing in this table needs Supabase or GitHub. Each control calls a database fu
 | Tech type of a unit already on the map | Select on map > properties > Tech type | map edit (row level security) |
 | **Ground combat** | | |
 | Unit templates: create, edit, clone, delete, restore | Combat > Unit templates | `save_unit_template`, `get_combat_admin` |
+| Real-world unit and weapon presets | Combat > Unit templates / Weapons > Start from a real … | `save_unit_template`, `save_weapon` |
 | Weapon profiles: create, edit, clone, delete, restore | Combat > Weapons | `save_weapon` |
 | Every combat number (multipliers, flanking arcs, veteran bonus, variance, clamp, rounds, parting round, recovery, intel range and bands, terrain multipliers, terrain thresholds), versioned per turn | Combat > Settings | `save_combat_settings` |
 | A unit's template | Select on map > properties > Unit template | map edit (row level security) |

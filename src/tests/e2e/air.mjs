@@ -52,6 +52,15 @@ await step('Combat: an airbase template with a 50 km radar', async () => {
   await dlg().getByRole('button', { name: 'Save', exact: true }).click(); await wait(ed, 900);
   const t = (await sql('select name, air_capacity, sensor_m from public.unit_templates'))[0];
   check('template: airbase for 2 squadrons with a 50 km radar', t?.air_capacity === 2 && t.sensor_m === 50000, JSON.stringify(t));
+  // A real unit: its weapons come with it.
+  await dlg().getByLabel('Start from a real unit').selectOption({ label: 'Patriot battery' }); await wait(ed, 1500);
+  check('preset fills the form', (await field('Name').inputValue()) === 'Patriot battery' && (await field('Radar / early warning range').inputValue()) === '170');
+  await dlg().getByRole('button', { name: 'Save', exact: true }).click(); await wait(ed, 1200);
+  const pt = (await sql(`select t.sensor_m, (select array_agg(w.name order by w.name) from public.weapon_profiles w where w.id = any (t.weapon_ids)) ws from public.unit_templates t where t.name = 'Patriot battery'`))[0];
+  check('Patriot battery saved with both interceptors', pt?.sensor_m === 170000 && pt.ws?.length === 2 && pt.ws.every((x) => x.startsWith('MIM-104')), JSON.stringify(pt));
+  await dlg().getByRole('tab', { name: 'Weapons' }).click(); await wait(ed, 300);
+  await dlg().getByLabel('Start from a real weapon').selectOption({ label: '155mm PzH 2000' }); await wait(ed, 300);
+  check('weapon preset fills range and indirect fire', (await field('Range').inputValue()) === '30' && await dlg().locator('label.check', { hasText: 'Indirect fire' }).locator('input').isChecked());
   await ed.keyboard.press('Escape'); await wait(ed, 400);
 });
 
