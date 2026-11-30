@@ -9,6 +9,7 @@ import { circlePoly } from '../lib/geo';
 import { symbolDataUrl } from '../lib/images';
 import { zoneFromFeature } from '../lib/submissions';
 import { buildSidc } from '../lib/symbols';
+import { TEMPLATE_PRESETS, WEAPON_PRESETS, type WeaponPreset } from '../lib/combatPresets';
 import {
   boxPolygon, bboxOf, buildTerrain, DEFAULT_TERRAIN_OPTIONS, downloadTerrain, rawFromGeoJson, tilesFor, MAX_TILES, type RawTerrain, type TerrainResult,
 } from '../lib/terrain';
@@ -103,7 +104,18 @@ function Split({ list, form }: { list: ReactNode; form: ReactNode }) {
 // Unit templates
 // ---------------------------------------------------------------------------
 
-const BLANK_T: UnitTemplate = { id: '', name: '', max_strength: 1000, armor: 10, category: 'ground', asset_id: null, sidc: null, weapon_ids: [], deleted_at: null, air_capacity: 0, aps: 0 };
+/** A preset picker grouped by kind, e.g. "Start from a real weapon…". */
+function PresetPicker<P extends { group: string; name: string }>({ label, presets, onPick }: { label: string; presets: P[]; onPick(p: P): void }) {
+  const groups = [...new Set(presets.map((p) => p.group))];
+  return (
+    <select aria-label={label} value="" onChange={(e) => { const p = presets.find((x) => x.name === e.target.value); if (p) onPick(p); }}>
+      <option value="">{label}…</option>
+      {groups.map((g) => <optgroup key={g} label={g}>{presets.filter((p) => p.group === g).map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}</optgroup>)}
+    </select>
+  );
+}
+
+const BLANK_T: UnitTemplate = { id: '', name: '', max_strength: 1000, armor: 10, category: 'ground', asset_id: null, sidc: null, weapon_ids: [], deleted_at: null, air_capacity: 0, aps: 0, sensor_m: 0 };
 
 function TemplatesTab({ backend, map, busy, run }: { backend: Backend; map: MapMeta; busy: boolean; run: Run }) {
   const { templates, weapons } = useEd((s) => s.combat!);
@@ -127,6 +139,20 @@ function TemplatesTab({ backend, map, busy, run }: { backend: Backend; map: MapM
     if (await run(async () => (id = await backend.saveUnitTemplate(map.id, body(edit))))) setEdit({ ...edit, id });
   };
   const link = !edit ? '' : edit.asset_id ? edit.asset_id : edit.sidc != null ? 'symbol' : '';
+  // A real unit: its weapons are reused by name, or created from their presets; the template itself is saved with Save.
+  const fromPreset = async (p: (typeof TEMPLATE_PRESETS)[number]) => {
+    const ids: string[] = [];
+    const ok = await run(async () => {
+      for (const name of p.weapons) {
+        const have = weapons.find((w) => w.name === name && !w.deleted_at);
+        const wp = WEAPON_PRESETS.find((w) => w.name === name);
+        if (have) ids.push(have.id);
+        else if (wp) { const { group: _g, ...rest } = wp; ids.push(await backend.saveWeapon(map.id, rest)); }
+      }
+    });
+    const { group: _g, weapons: _w, ...rest } = p;
+    if (ok) setEdit({ ...BLANK_T, ...rest, weapon_ids: ids });
+  };
 
   return (
     <Split
@@ -134,6 +160,7 @@ function TemplatesTab({ backend, map, busy, run }: { backend: Backend; map: MapM
         <>
           <div className="row2 wrap">
             <button type="button" className="btn primary" onClick={() => setEdit({ ...BLANK_T, sidc: buildSidc(symbolDraft) })}>New template</button>
+            <PresetPicker label="Start from a real unit" presets={TEMPLATE_PRESETS} onPick={(p) => void fromPreset(p)} />
             <label className="check"><input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted</label>
           </div>
           {templates.length === 0 && <p className="empty">No templates yet. A template gives units strength, armor and weapons; units without one never fight.</p>}
@@ -149,7 +176,8 @@ function TemplatesTab({ backend, map, busy, run }: { backend: Backend; map: MapM
           </ul>
           <p className="tip">
             A unit gets its template from (first match): the "Unit template" in its properties, its tech item, or the first template with the same
-            graphic or NATO symbol. Air and naval units take no part in ground combat yet.
+            graphic or NATO symbol. Several presets share a NATO symbol (all tanks look alike), so link real units through tech items
+            or the "Unit template" property. Squadrons and naval units take no part in ground combat; ships are struck from the air.
           </p>
         </>
       )}
@@ -165,6 +193,10 @@ function TemplatesTab({ backend, map, busy, run }: { backend: Backend; map: MapM
             <Field label="Airbase: squadrons it can hold (0 = none)"><input type="number" min={0} max={100} value={edit.air_capacity ?? 0} onChange={(e) => set({ air_capacity: Math.round(num(e.target.value, 0, 100)) })} /></Field>
             <Field label="Active protection vs AGMs (%)"><input type="number" min={0} max={100} value={edit.aps ?? 0} onChange={(e) => set({ aps: num(e.target.value, 0, 100) })} /></Field>
           </div>
+          <Field label="Radar / early warning range (km; sees aircraft within it × their signature, while emitting)" wide>
+            <input type="number" min={0} step="any" value={+((edit.sensor_m ?? 0) / 1000).toFixed(1)} onChange={(e) => set({ sensor_m: num(e.target.value) * 1000 })} />
+          </Field>
+          <p className="tip">A naval template with air capacity is a carrier: a base that moves, its squadrons with it.</p>
           <Field label="Category" wide>
             <select value={edit.category} onChange={(e) => set({ category: e.target.value as UnitTemplate['category'] })}>
               <option value="ground">Ground</option>
@@ -242,6 +274,7 @@ function WeaponsTab({ backend, map, busy, run }: { backend: Backend; map: MapMet
         <>
           <div className="row2 wrap">
             <button type="button" className="btn primary" onClick={() => setEdit({ ...BLANK_W })}>New weapon</button>
+            <PresetPicker label="Start from a real weapon" presets={WEAPON_PRESETS} onPick={(p: WeaponPreset) => { const { group: _g, ...rest } = p; setEdit({ ...BLANK_W, ...rest }); }} />
             <label className="check"><input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted</label>
           </div>
           {weapons.length === 0 && <p className="empty">No weapons yet.</p>}
@@ -272,7 +305,7 @@ function WeaponsTab({ backend, map, busy, run }: { backend: Backend; map: MapMet
           </label>
           <label className="check">
             <input type="checkbox" checked={!!edit.anti_air} onChange={(e) => set({ anti_air: e.target.checked, guidance: e.target.checked && edit.guidance === 'none' ? 'radar' : edit.guidance })} />
-            Anti-air: fires at enemy aircraft striking a target within its range
+            Anti-air: fires at enemy squadrons that end their move within its range
           </label>
           {edit.anti_air && (
             <div className="setgrp">
