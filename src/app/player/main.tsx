@@ -21,6 +21,7 @@ import type { BasemapId, Feature, PlayerAllocation, Pos, TechItem, Zone } from '
 import '../styles.css';
 import { announceDraft, closeChannel, fetchHistory, fetchState, fetchTerrain, join, openChannel, sb, setReady, type JoinResult } from './client';
 import { setTerrain } from '../lib/terrainLayer';
+import { setTerritories } from '../lib/territoryLayer';
 import { TerrainLegend } from '../lib/TerrainLegend';
 import { PlayController } from './controller';
 import { AirBox, AirReportPart, EnemySquadron, SquadronDetails } from './AirPanel';
@@ -73,6 +74,14 @@ function Game({ token }: { token: string }) {
     }, (e) => usePlay.getState().say((e as Error).message));
   }, [terrainOn, playerId]);
   const [exporting, setExporting] = useState(false);
+  // Countries in play, tinted by holder; a past turn shows who held what then.
+  const liveTerr = usePlay((s) => s.state?.territories);
+  const pastTerr = usePlay((s) => s.viewing?.territories);
+  const isPast = usePlay((s) => !!s.viewing);
+  const [mapReady, setMapReady] = useState(false);
+  useEffect(() => {
+    if (mapRef.current && mapReady) void setTerritories(mapRef.current, isPast ? pastTerr : liveTerr);
+  }, [liveTerr, pastTerr, isPast, mapReady]);
   const measureRef = useRef<Measure | null>(null);
   const [measured, setMeasured] = useState<MeasureState>(MEASURE_IDLE);
   const tool = usePlay((s) => s.tool);
@@ -157,6 +166,7 @@ function Game({ token }: { token: string }) {
       });
       map.once('load', () => {
         if (dead) return;
+        setMapReady(true);
         controller = new PlayController(map);
         const m = new Measure(map, setMeasured);
         measureRef.current = m;
@@ -258,6 +268,7 @@ function Game({ token }: { token: string }) {
                 <TechBox openTree={() => setTreeOpen(true)} />
                 <Tools />
                 <AirBox />
+                <TerritoryBox />
                 <DraftList />
                 <LastTurn />
                 <CombatReportBox />
@@ -692,7 +703,7 @@ function OwnCombat({ fid, editable }: { fid: string; editable: boolean }) {
   const setAttacks = (next: { slot: number; target: string }[]) => {
     if (next.length || change?.op === 'update') st.put({ op: 'update', feature_id: fid, payload: { attacks: next } });
   };
-  if (c.category !== 'ground') return <p className="tip">{c.template}: {c.category} units take no part in ground combat yet.</p>;
+  if (c.category !== 'ground' && c.category !== 'naval') return <p className="tip">{c.template}: {c.category} units take no part in ground combat yet.</p>;
   return (
     <div className="combat">
       <dl>
@@ -755,11 +766,32 @@ function OtherCombat({ fid }: { fid: string }) {
   return <p>Estimated condition: <span className={`band ${seen.band.replace(' ', '-')}`}>{seen.band}</span></p>;
 }
 
+/** Countries in play: who holds what, and where this player may place purchases. */
+function TerritoryBox() {
+  const list = usePlay((s) => s.state!.territories);
+  const me = usePlay((s) => s.state!.player);
+  if (!list?.length) return null;
+  const mine = list.filter((t) => t.holder === me.id);
+  const team = me.team ? list.filter((t) => t.holder !== me.id && t.holder_team === me.team) : [];
+  const counts = new Map<string, { name: string; color: string | null; n: number }>();
+  for (const t of list) if (t.holder) counts.set(t.holder, { name: t.holder_name ?? '?', color: t.color, n: (counts.get(t.holder)?.n ?? 0) + 1 });
+  return (
+    <section className="section">
+      <header><h3>Territory</h3></header>
+      <p className="tip">
+        You hold {mine.length ? mine.map((t) => `${t.name}${t.spawn ? ' (spawn zone)' : ''}`).join(', ') : 'no country'}{team.length ? `; your team ${team.map((t) => t.name).join(', ')}` : ''}.
+        A country changes hands at push when only one side's ground units stand in it. Airbases in it go with it.
+      </p>
+      <p className="tip">{[...counts.values()].map((c) => `${c.name} ${c.n}`).join(' · ')}{list.some((t) => !t.holder) ? ` · unheld ${list.filter((t) => !t.holder).length}` : ''}</p>
+    </section>
+  );
+}
+
 /** What combat did to this player's units at the last push, and what they know of the other side. */
 function CombatReportBox() {
   const r = usePlay((s) => s.state!.combat?.report);
   const a = r?.air;
-  if (!r || (!r.own.length && !r.engagements.length && !(a && (a.squadrons.length || a.strikes.length || a.downed)))) return null;
+  if (!r || (!r.own.length && !r.engagements.length && !r.territory?.length && !(a && (a.squadrons.length || a.strikes.length || a.downed)))) return null;
   return (
     <section className="section">
       <header><h3>Combat report, turn {r.turn}</h3></header>
@@ -783,6 +815,16 @@ function CombatReportBox() {
         </p>
       ))}
       <AirReportPart />
+      {(r.territory?.length ?? 0) > 0 && (
+        <>
+          <h4>Territory</h4>
+          <ul className="changes">
+            {r.territory!.map((e, i) => (
+              <li key={i}><div className="row"><span>{e.base ? `${e.base[0].toUpperCase()}${e.base.slice(1)} in ${e.name}: ${e.base_action} (${e.to_name ?? '?'})` : `${e.name}: taken by ${e.to_name ?? '?'}${e.from_name ? ` from ${e.from_name}` : ''}`}</span></div></li>
+            ))}
+          </ul>
+        </>
+      )}
     </section>
   );
 }

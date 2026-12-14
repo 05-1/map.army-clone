@@ -47,6 +47,9 @@ export interface CombatSettings {
   land_snap_km: number;
   grounded_turns: number;
   return_salvo: number;
+  capture_turns: number;
+  capture_bases: 'capture' | 'destroy';
+  sea_check: boolean;
 }
 
 /** Same values as private.combat_defaults() in setup.sql. */
@@ -61,6 +64,7 @@ export const DEFAULT_SETTINGS: CombatSettings = {
   hit_min: 5, hit_max: 95, dark_penalty: 0.5,
   mutual_support_km: 25, refuel_radius_km: 50, refuel_per_aircraft: 2, tankers_refuel_tankers: false,
   land_snap_km: 5, grounded_turns: 1, return_salvo: 2,
+  capture_turns: 1, capture_bases: 'capture', sea_check: true,
 };
 
 export interface WeaponIn {
@@ -351,7 +355,8 @@ export function resolveCombat(inputs: CombatInputs, data: PreviewData): CombatRe
     const max = u.template.max_strength;
     units.set(u.id, { ...u, cur: Math.min(max, Math.max(0, u.strength)), max, stationary: !u.moved && !u.new, fired: false, hit: false });
   }
-  const ground = (u: Live | undefined): u is Live => !!u && u.template.category === 'ground' && u.cur > 0;
+  // Ground units and ships fight in the same engine (ships: no terrain, never dug in). Squadrons fight in the air phase.
+  const ground = (u: Live | undefined): u is Live => !!u && (u.template.category === 'ground' || u.template.category === 'naval') && u.cur > 0;
   const failed: FailedAttack[] = [];
   const weaponOf = (u: Live, slot: number) => u.weapons.find((w) => w.slot === slot);
 
@@ -375,7 +380,7 @@ export function resolveCombat(inputs: CombatInputs, data: PreviewData): CombatRe
     const r = computeShot({
       attacks: w.attacks, ap: w.ap, armor: t.template.armor,
       attackerStationary: a.stationary, targetStationary: t.stationary,
-      targetStationaryTurns: t.stationary_turns + (t.stationary ? 1 : 0),
+      targetStationaryTurns: t.template.category === 'naval' ? 0 : t.stationary_turns + (t.stationary ? 1 : 0),
       strengthRatio: a.max > 0 ? strength / a.max : 0,
       terrain: t.terrain, flank, experience: a.experience,
       rand: rand01(inputs.map_id, inputs.turn, eid, round, salt, phase, a.id, w.slot, t.id),
@@ -408,7 +413,7 @@ export function resolveCombat(inputs: CombatInputs, data: PreviewData): CombatRe
       if (!w?.indirect) continue;
       const t = units.get(at.target);
       const fail = (reason: string) => failed.push({ attacker: a.id, attacker_name: a.name, slot: at.slot, weapon: w.name, target: at.target, target_name: t?.name ?? 'unknown', reason });
-      if (!ground(t)) fail('target is not a ground unit on the map');
+      if (!ground(t)) fail('target is not a ground unit or ship on the map');
       else if (!a.stationary) fail('indirect fire needs the firing unit to stay put this turn');
       else if (distM(a.pos, t.pos) > w.range_m) fail(`target out of range (${Math.round(distM(a.pos, t.pos))} m, range ${Math.round(w.range_m)} m)`);
       else indirect.push(fire(a, w, t, 'indirect', 0, 'indirect', data.salt, a.cur));
@@ -426,7 +431,7 @@ export function resolveCombat(inputs: CombatInputs, data: PreviewData): CombatRe
       if (!w || w.indirect) continue;
       const t = units.get(at.target);
       const fail = (reason: string) => failed.push({ attacker: a.id, attacker_name: a.name, slot: at.slot, weapon: w.name, target: at.target, target_name: t?.name ?? 'unknown', reason });
-      if (!ground(t)) fail('target is not a ground unit on the map');
+      if (!ground(t)) fail('target is not a ground unit or ship on the map');
       else if (t.side === a.side) fail('target is on the same side');
       else if (distM(a.pos, t.pos) > w.range_m) fail(`target out of range (${Math.round(distM(a.pos, t.pos))} m, range ${Math.round(w.range_m)} m)`);
       else declared.push({ a, w, t });

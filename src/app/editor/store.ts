@@ -32,6 +32,8 @@ interface Ed extends Doc {
   air: import('../lib/types').AirAdmin | null;
   /** Side whose radar coverage the map shows (team name, or player id without a team); null = none. */
   airCoverage: string | null;
+  /** Countries in play with their holders (null = not loaded yet). */
+  territories: import('../lib/types').TerritoryView[] | null;
   /** Draw all drafts, zones and conflicts over the live map (turn panel open). */
   showDrafts: boolean;
   /** The player whose draft is being edited. While set, the live map is locked. */
@@ -102,6 +104,7 @@ export const useEd = create<Ed>()((set, get) => ({
   showTerrain: false,
   air: null,
   airCoverage: null,
+  territories: null,
   viewing: null,
   selection: [],
   tool: 'select',

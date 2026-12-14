@@ -14,6 +14,7 @@ import { canPlace, sourcesFor, usable, whereText } from '../lib/tech';
 import { effective, pointsLeft, remaining, usePlay, type PTool } from './store';
 import { clampMove, coverageAt, distM } from '../lib/air';
 import { addAttack, coverageFor, endPos } from './AirPanel';
+import { onLand } from '../lib/territoryLayer';
 
 const S = () => usePlay.getState();
 const OVERLAY = 'play-overlay';
@@ -250,6 +251,7 @@ export class PlayController {
       const name = `${it.name} ${air.squadrons.length + pending(base.id) + 1}`;
       return this.create({ kind: 'symbol', geometry: { type: 'Point', coordinates: base.pos }, purchase_id: it.id, props: { name, sidc: it.sidc ?? 'SFAPMF---------', tint: st.player.color ?? undefined } });
     }
+    if (!this.surfaceOk(it.unit_category, at, true)) return;
     if (!canPlace(it, at, st.spawn_zones, st.spawn_points)) return s.say(`${it.name} must be placed ${whereText(it, st.tech)} (dashed outlines)`);
     const geometry: Feature['geometry'] = { type: 'Point', coordinates: at };
     const props = { ...it.props, name: it.props.name || it.name, tint: st.player.color ?? undefined };
@@ -365,7 +367,7 @@ export class PlayController {
     if (eff.isNew) {
       const c = eff.change as { payload: CreatePayload };
       const bought = c.payload.purchase_id ? s.state.tech.find((x) => x.id === c.payload.purchase_id) : undefined;
-      if (bought) return canPlace(bought, want, s.state.spawn_zones, s.state.spawn_points) ? want : null;
+      if (bought) return canPlace(bought, want, s.state.spawn_zones, s.state.spawn_points) && this.surfaceOk(bought.unit_category, want) ? want : null;
       const zone = s.state.allocations.find((a) => a.id === c.payload.allocation_id)?.zone ?? null;
       return inZone(zone, want) ? want : null;
     }
@@ -375,7 +377,17 @@ export class PlayController {
       this.warned = true;
       return null;
     }
-    return clampToRadius(anchorOf(eff.live!.geometry), want, s.state.radii[fid]);
+    const to = clampToRadius(anchorOf(eff.live!.geometry), want, s.state.radii[fid]);
+    // Ships stay at sea, ground units on land (once the owner has put countries in play). The server checks it too.
+    const cat = s.state.combat?.own[fid]?.category;
+    const land = s.state.combat?.sea_check && (cat === 'naval' || cat === 'ground') ? onLand(s.state.territories, to) : null;
+    if (land !== null && (cat === 'naval') === land) {
+      if (!this.warned) s.say(cat === 'naval' ? 'Ships stay at sea.' : 'Ground units stay on land.');
+      this.warned = true;
+      return null;
+    }
+    this.warned = false;
+    return to;
   }
 
   private onMove = (e: MapMouseEvent | MapTouchEvent) => {
@@ -407,6 +419,17 @@ export class PlayController {
   };
 
   private warned = false;
+
+  /** Ships at sea, ground units on land, when the owner has put countries in play. Says why not (once per drag, or always on a click). */
+  private surfaceOk(cat: string | null | undefined, at: Pos, click = false): boolean {
+    const s = S();
+    if (!s.state?.combat?.sea_check || (cat !== 'naval' && cat !== 'ground')) return true;
+    const land = onLand(s.state.territories, at);
+    if (land === null || (cat === 'naval') !== land) return true;
+    if (click || !this.warned) s.say(cat === 'naval' ? 'Ships go at sea: place it in a spawn zone on the water.' : 'Ground units go on land.');
+    this.warned = !click;
+    return false;
+  }
 
   /** Metres covered by n screen pixels around a point. */
   private pxToM(at: Pos, n: number): number {

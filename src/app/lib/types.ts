@@ -102,9 +102,24 @@ export interface ShareLink {
   air_picture?: string;
 }
 
+/** A country in play: who holds it (public). The owner also sees a capture in progress. */
+export interface TerritoryView {
+  id: string;
+  name: string;
+  holder: string | null;
+  holder_name: string | null;
+  holder_team?: string | null;
+  color: string | null;
+  spawn: boolean;
+  pending_side?: string | null;
+  pending_turns?: number;
+  area_km2?: number;
+}
+
 /** What get_shared_map() returns to a viewer. */
 export interface SharedPayload {
   map: { name: string; basemap: BasemapId; center: Pos; zoom: number };
+  territories?: TerritoryView[];
   layers: Pick<Layer, 'id' | 'name' | 'z'>[];
   features: Feature[];
   assets: Asset[];
@@ -279,6 +294,8 @@ export interface TechItem {
   release_turn: number | null;
   /** Combat stats for units bought from it. */
   template_id: string | null;
+  /** Category of the units it makes (from its template), for the land/sea check while placing. */
+  unit_category?: 'ground' | 'air' | 'naval' | null;
   /** category 'squadron': researching it unlocks this airframe; buying it raises a squadron of it at an airbase. */
   airframe_id?: string | null;
   /** Missile tiers live in their own tree. */
@@ -336,6 +353,7 @@ export interface PlayerAllocation extends Pick<Allocation, 'id' | 'asset_id' | '
 /** What get_player_state() returns to a player. */
 export interface PlayerState {
   map: SharedPayload['map'];
+  territories?: TerritoryView[];
   layers: SharedPayload['layers'];
   features: Feature[];
   assets: Asset[];
@@ -356,7 +374,8 @@ export interface PlayerState {
   tech: TechItem[];
   tech_assets: Asset[];
   /** Spawn zones that apply to this player. */
-  spawn_zones: Pick<SpawnZone, 'id' | 'name' | 'zone'>[];
+  /** country: a held country (shape filled in from countries.json on arrival). */
+  spawn_zones: (Pick<SpawnZone, 'id' | 'name' | 'zone'> & { country?: boolean })[];
   /** This player's own units that are spawn points, where they stand now. */
   spawn_points: { feature_id: string; center: Pos; radius_m: number; name: string; item_id: string }[];
   combat: PlayerCombat;
@@ -372,6 +391,7 @@ export interface SnapshotPayload {
   features: Feature[];
   assets: Asset[];
   viewing: number;
+  territories?: TerritoryView[];
 }
 
 // ---------------------------------------------------------------------------
@@ -453,6 +473,8 @@ export interface CombatAdmin {
 /** A player's view of combat: exact for own units, a band for others within intel range. */
 export interface PlayerCombat {
   intel_km: number;
+  /** Ships stay at sea and ground units on land (when countries are loaded). */
+  sea_check?: boolean;
   own: Record<string, { template: string; category: string; max: number; strength: number; experience: number; stationary_turns: number; engaged: boolean;
     radar_aa?: boolean; anti_air?: boolean; emit?: boolean;
     weapons: { slot: number; name: string; range_m: number; indirect: boolean }[] }>;
@@ -466,6 +488,8 @@ export interface CombatReport {
   own: { id: string; name: string; max: number; before: number; after: number; destroyed: boolean; fired: boolean; hit: boolean; recovered: number }[];
   engagements: { id: string; status: string; new: boolean; end_reason: string | null; rounds: number; own: string[]; others: { name: string; band: string | null }[] }[];
   air?: AirReport;
+  /** Countries (and airbases in them) that changed hands at this push. */
+  territory?: { name: string; to_name: string | null; from_name?: string | null; base?: string; base_action?: 'captured' | 'destroyed' }[];
 }
 
 export interface AirReport {
