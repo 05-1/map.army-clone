@@ -7,6 +7,7 @@ import { MEASURE_IDLE, MeasurePanel } from '../lib/MeasurePanel';
 import { ExportDialog } from '../lib/ExportDialog';
 import { attributionText } from '../lib/exportmap';
 import { setTerrain } from '../lib/terrainLayer';
+import { setTerritories } from '../lib/territoryLayer';
 import { TerrainLegend } from '../lib/TerrainLegend';
 import type { FeatureCollection } from 'geojson';
 import { createRoot } from 'react-dom/client';
@@ -84,6 +85,7 @@ function Viewer({ token }: { token: string }) {
       const p = data.current;
       if (!p || !renderer) return;
       renderer.update(p.layers, p.features, new Map(p.assets.map((a) => [a.id, a])));
+      if (mapRef.current) void setTerritories(mapRef.current, (p as { territories?: import('../lib/types').TerritoryView[] }).territories);
     };
 
     const stop = () => {

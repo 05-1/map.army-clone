@@ -233,7 +233,7 @@ export function groundHit(damage: number, ap: number, t: Pick<GroundTarget, 'tem
   const armor = t.template.armor;
   const mults: [string, number][] = [[armor > 0 ? `AP ${ap} vs armor ${armor}` : 'no armor', armor > 0 ? Math.min(ap / armor, 1.5) : 1.5]];
   mults.push([`terrain: ${t.terrain}`, s.terrain[t.terrain] ?? 1]);
-  if (t.stationary && t.stationary_turns + 1 >= s.dug_in_turns) mults.push(['target dug in', s.dug_in]);
+  if (t.template.category !== 'naval' && t.stationary && t.stationary_turns + 1 >= s.dug_in_turns) mults.push(['target dug in', s.dug_in]);
   return { mults, raw: mults.reduce((x, [, m]) => x * m, damage) };
 }
 

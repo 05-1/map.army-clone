@@ -260,6 +260,10 @@ export class Backend {
   seedAirFamilies = (mapId: string) => this.rpc<number>('seed_air_families', { p_map_id: mapId });
   saveAirWeapon = (mapId: string, w: Partial<import('../lib/types').AirWeapon> & { deleted?: boolean }) => this.rpc<string>('save_air_weapon', { p_map_id: mapId, p: w });
   saveSquadron = (mapId: string, q: Partial<import('../lib/types').Squadron>) => this.rpc<string>('save_squadron', { p_map_id: mapId, p: q });
+  getTerritories = (mapId: string) => this.rpc<import('../lib/types').TerritoryView[]>('get_territories', { p_map_id: mapId });
+  saveTerritories = (mapId: string, countries: { name: string; geometry: unknown }[], replace = false) =>
+    this.rpc<number>('save_territories', { p_map_id: mapId, p: { countries }, p_replace: replace });
+  setTerritory = (id: string, p: { holder_player_id?: string | null; spawn?: boolean; deleted?: boolean }) => this.rpc<void>('set_territory', { p_id: id, p });
   saveAirRole = (mapId: string, r: Partial<import('../lib/types').AirRole> & { deleted?: boolean }) => this.rpc<string>('save_air_role', { p_map_id: mapId, p: r });
   deleteSquadron = (id: string) => this.rpc<void>('delete_squadron', { p_id: id });
 

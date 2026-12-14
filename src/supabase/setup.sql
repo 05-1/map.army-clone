@@ -22,7 +22,7 @@ begin
               'turns','turn_move_rules','allocations','drafts','snapshots','activity','app_meta','submissions','submission_changes',
               'tech_items','spawn_zones','weapon_profiles','unit_templates','unit_state','engagements','combat_settings',
               'combat_previews','combat_reports','terrain_zones','terrain_meta','airframes','air_weapon_families','air_weapons',
-              'squadrons','air_reveals','air_roles','air_units','air_visibility']) loop
+              'squadrons','air_reveals','air_roles','air_units','air_visibility','territories']) loop
     execute format('drop policy %I on public.%I', r.policyname, r.tablename);
   end loop;
   -- Everything in `private` is ours. Cascade also removes the triggers and column defaults that use them; both are re-created below.
@@ -45,7 +45,7 @@ begin
               'get_combat_admin','save_weapon','save_unit_template','save_combat_settings','set_unit_state','end_engagement',
               'get_combat_inputs','save_combat_preview','get_combat_preview','replace_terrain','get_terrain','get_player_terrain','get_shared_terrain',
               'get_air_admin','save_airframe','save_air_family','save_air_weapon','save_squadron','delete_squadron','seed_air_families','set_loadout',
-              'save_air_role',
+              'save_air_role','save_territories','set_territory','get_territories',
               'submit_turn','withdraw_submission','review_submission']) loop
     execute 'drop function ' || r.sig || ' cascade';
   end loop;
@@ -432,6 +432,22 @@ create table if not exists public.terrain_meta (
 
 alter table public.tech_items add column if not exists template_id uuid;   -- units bought from it get this template
 
+-- Territory (schema 12): every country the owner loads is a region; its holder changes at push.
+create table if not exists public.territories (
+  id               uuid primary key default gen_random_uuid(),
+  map_id           uuid not null references public.maps (id) on delete cascade,
+  name             text not null check (char_length(name) between 1 and 120),
+  geom             extensions.geometry(MultiPolygon, 4326) not null,
+  holder_player_id uuid references public.players (id) on delete set null,
+  spawn            boolean not null default false,     -- the holder may place purchases anywhere in it
+  pending_side     text,                              -- side holding it uncontested, not yet long enough
+  pending_turns    integer not null default 0,
+  created_at       timestamptz not null default now(),
+  unique (map_id, name)
+);
+create index if not exists territories_map_idx on public.territories (map_id);
+create index if not exists territories_geom_idx on public.territories using gist (geom);
+
 -- ---------------------------------------------------------------------------
 -- Air combat (schema 11). A squadron is a unit on the map (a feature) with an air_units row: landed at one
 -- of its owner's airbases or carriers, or airborne at a map position. Airframes and missiles are researched
@@ -681,6 +697,20 @@ create function private.asset_json(a public.assets) returns jsonb
 language sql immutable set search_path = ''
 as $$ select jsonb_build_object('id', a.id, 'name', a.name, 'path', a.path, 'mime', a.mime, 'width', a.width, 'height', a.height); $$;
 
+-- Countries without their shapes (every client has countries.json): name, holder, colour, spawn; for the owner
+-- also a capture in progress and the area.
+create function private.territories_json(p_map_id uuid, p_admin boolean) returns jsonb
+language sql stable set search_path = ''
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', t.id, 'name', t.name, 'holder', t.holder_player_id,
+           'holder_name', pl.name, 'holder_team', pl.team, 'color', pl.color, 'spawn', t.spawn)
+           || case when p_admin then jsonb_build_object('pending_side', t.pending_side, 'pending_turns', t.pending_turns,
+                                                        'area_km2', round((extensions.st_area(t.geom::extensions.geography) / 1e6)::numeric)) else '{}'::jsonb end
+           order by t.name), '[]'::jsonb)
+  from public.territories t left join public.players pl on pl.id = t.holder_player_id
+  where t.map_id = p_map_id;
+$$;
+
 -- Live map as a viewer or player may see it.
 -- p_hide: squadrons outside the caller's radar picture; they are left out entirely.
 create function private.build_payload(p_map_id uuid, p_visible uuid[], p_hide uuid[] default '{}') returns jsonb
@@ -697,6 +727,7 @@ as $$
   select jsonb_build_object(
     'map', (select jsonb_build_object('name', m.name, 'basemap', m.basemap, 'center', to_jsonb(m.center), 'zoom', m.zoom)
               from public.maps m where m.id = p_map_id),
+    'territories', private.territories_json(p_map_id, false),
     'layers', coalesce((select jsonb_agg(to_jsonb(vis) order by vis.z) from vis), '[]'::jsonb),
     'features', coalesce((select jsonb_agg(to_jsonb(feats)) from feats), '[]'::jsonb),
     'assets', coalesce((select jsonb_agg(private.asset_json(a)) from public.assets a
@@ -726,7 +757,11 @@ as $$
                            'stationary_turns', u.stationary_turns)) from public.unit_state u where u.map_id = p_map_id), '{}'::jsonb),
       'engagements', coalesce((select jsonb_agg(to_jsonb(e) - 'map_id' - 'updated_at') from public.engagements e
                                 where e.map_id = p_map_id and e.status = 'active'), '[]'::jsonb),
-      'air_units', coalesce((select jsonb_agg(to_jsonb(q) - 'map_id') from public.air_units q where q.map_id = p_map_id), '[]'::jsonb))
+      'air_units', coalesce((select jsonb_agg(to_jsonb(q) - 'map_id') from public.air_units q where q.map_id = p_map_id), '[]'::jsonb)),
+    -- Who held each country (public: shown on every map, also in the turn history).
+    'territories', private.territories_json(p_map_id, false),
+    'territory_pending', coalesce((select jsonb_object_agg(t.id, jsonb_build_object('side', t.pending_side, 'turns', t.pending_turns))
+                                   from public.territories t where t.map_id = p_map_id), '{}'::jsonb)
   );
 $$;
 
@@ -747,6 +782,7 @@ as $$
   )
   select jsonb_build_object(
     'map', s -> 'map',
+    'territories', coalesce(s -> 'territories', '[]'::jsonb),
     'layers', coalesce((select jsonb_agg(case when p_all then l else l - 'visible' - 'locked' end order by (l ->> 'z')::integer) from vis), '[]'::jsonb),
     'features', coalesce((select jsonb_agg(f) from feats), '[]'::jsonb),
     'assets', coalesce((select jsonb_agg(private.asset_json(a)) from public.assets a
@@ -1003,7 +1039,10 @@ as $$
       select 1 from public.spawn_zones z
       where z.map_id = p.map_id
         and (z.player_id = p.id or (z.team is not null and z.team = p.team) or (z.player_id is null and z.team is null))
-        and private.in_zone(z.zone, pos)) as ok
+        and private.in_zone(z.zone, pos))
+    -- A country the player holds and the owner marked as a spawn zone.
+    or exists (select 1 from public.territories t where t.map_id = p.map_id and t.spawn and t.holder_player_id = p.id
+                 and extensions.st_covers(t.geom, extensions.st_setsrid(extensions.st_makepoint(pos[1], pos[2]), 4326))) as ok
   )
   select case it.placement
     when 'anywhere' then true
@@ -1024,7 +1063,8 @@ $$;
 
 create function private.tech_json(t public.tech_items) returns jsonb
 language sql stable set search_path = ''
-as $$ select to_jsonb(t) - 'map_id' - 'created_at'; $$;
+as $$ select (to_jsonb(t) - 'map_id' - 'created_at')
+             || jsonb_build_object('unit_category', (select x.category from public.unit_templates x where x.id = t.template_id)); $$;
 
 -- Raises unless this change is allowed. strict = the player's rules (ownership, movement radius,
 -- allocation, zone). Not strict = the owner editing a draft: structure and map membership only.
@@ -1114,6 +1154,10 @@ begin
         raise exception 'outside the placement zone' using errcode = '42501';
       end if;
     end if;
+    if strict and k in ('symbol', 'asset') and not (nullif(j ->> 'purchase_id', '') is not null and it.category = 'squadron') then
+      perform private.check_surface(p.map_id, private.template_for(p.map_id, k, nullif(j ->> 'asset_id', '')::uuid, coalesce(j -> 'props', '{}')),
+                                    private.anchor(j -> 'geometry'), j -> 'props' ->> 'name');
+    end if;
     if k = 'asset' and not exists (select 1 from public.assets x where x.id = nullif(j ->> 'asset_id', '')::uuid) then
       raise exception 'unknown graphic' using errcode = '22023';
     end if;
@@ -1173,6 +1217,11 @@ begin
       if strict and j ? 'geometry' and exists (
         select 1 from public.tech_items x where x.id::text = f.props ->> 'tech' and x.map_id = f.map_id and not x.can_move) then
         raise exception '% cannot be moved', coalesce(nullif(f.props ->> 'name', ''), 'this building') using errcode = '42501';
+      end if;
+      if strict and j ? 'geometry' and f.kind in ('symbol', 'asset') and not exists (select 1 from public.air_units q where q.feature_id = f.id) then
+        perform private.check_surface(f.map_id, private.template_for(f.map_id, f.kind, f.asset_id, f.props), private.anchor(j -> 'geometry'), f.props ->> 'name');
+        perform private.check_sea_route(f.map_id, private.template_for(f.map_id, f.kind, f.asset_id, f.props), private.anchor(f.geometry),
+                                        private.anchor(j -> 'geometry'), f.props ->> 'name');
       end if;
       -- Measured from where the unit is on the live map, i.e. where it started the turn.
       if strict and j ? 'geometry' then
@@ -1480,6 +1529,14 @@ begin
       from jsonb_array_elements(s -> 'combat' -> 'engagements') e
     on conflict (id) do update set status = 'active', turns_engaged = excluded.turns_engaged, units = excluded.units,
       ended_turn = null, end_reason = null;
+    -- Who holds each country (schema 12 and later).
+    update public.territories x set holder_player_id = (select pl.id from public.players pl where pl.id::text = e ->> 'holder' and pl.map_id = p_map_id),
+      spawn = coalesce((e ->> 'spawn')::boolean, x.spawn),
+      pending_side = s -> 'territory_pending' -> (x.id::text) ->> 'side', pending_turns = coalesce((s -> 'territory_pending' -> (x.id::text) ->> 'turns')::integer, 0)
+    from jsonb_array_elements(coalesce(s -> 'territories', '[]')) e
+    where x.map_id = p_map_id and x.id::text = e ->> 'id';
+    update public.territories x set pending_side = null, pending_turns = 0
+    where x.map_id = p_map_id and not exists (select 1 from jsonb_array_elements(coalesce(s -> 'territories', '[]')) e where e ->> 'id' = x.id::text);
     -- Squadrons (schema 10 and later): as they were, including ones raised since being removed.
     if s -> 'combat' ? 'air_units' then
       delete from public.air_units where map_id = p_map_id;
@@ -2188,6 +2245,7 @@ declare
   next_id uuid;
   next_n integer;
   cp public.combat_previews;
+  caps jsonb;
 begin
   t := private.need_turn(p_turn_id, array['locked']);
 
@@ -2239,6 +2297,17 @@ begin
   -- Combat, on the final positions: strength, experience, engagements, destroyed units, reports.
   if cp.turn_id is not null then
     perform private.apply_combat(t, cp.result);
+  end if;
+
+  -- Territory: countries change hands; airbases in them follow. Everyone's report lists the changes.
+  caps := private.capture_territories(t);
+  if jsonb_array_length(caps) > 0 then
+    insert into public.combat_reports (map_id, turn_number, player_id, report)
+      select t.map_id, t.number, pl.id, jsonb_build_object('turn', t.number, 'own', '[]'::jsonb, 'engagements', '[]'::jsonb, 'territory', caps)
+      from public.players pl where pl.map_id = t.map_id and not pl.revoked
+    on conflict (player_id, turn_number) do update set report = public.combat_reports.report || jsonb_build_object('territory', excluded.report -> 'territory');
+    perform private.log(t.map_id, private.actor(), 'territory changed hands',
+      (select string_agg(coalesce(e ->> 'base', e ->> 'name') || ' → ' || coalesce(e ->> 'to_name', '?'), ', ') from jsonb_array_elements(caps) e));
   end if;
 
   -- Each player's radar picture at the end of this push, so the history shows them only what they saw.
@@ -2496,7 +2565,8 @@ as $$ select '{
   "terrain_min_km2": {"urban": 25, "forest": 50},
   "hit_min": 5, "hit_max": 95, "dark_penalty": 0.5,
   "mutual_support_km": 25, "refuel_radius_km": 50, "refuel_per_aircraft": 2, "tankers_refuel_tankers": false,
-  "land_snap_km": 5, "grounded_turns": 1, "return_salvo": 2
+  "land_snap_km": 5, "grounded_turns": 1, "return_salvo": 2,
+  "capture_turns": 1, "capture_bases": "capture", "sea_check": true
 }'::jsonb $$;
 
 -- Settings in force on turn n: the defaults, overlaid by the newest saved version at or before n.
@@ -2651,8 +2721,8 @@ begin
   end if;
   if jsonb_array_length(a) = 0 then return; end if;
   select * into tpl from public.unit_templates where id = tid;
-  if not found or tpl.category <> 'ground' then
-    raise exception 'this unit cannot fight on the ground' using errcode = '42501';
+  if not found or tpl.category not in ('ground', 'naval') then
+    raise exception 'this unit cannot fight on the ground or at sea' using errcode = '42501';
   end if;
   for e in select * from jsonb_array_elements(a) loop
     if jsonb_typeof(e -> 'slot') <> 'number' or nullif(e ->> 'target', '') is null then
@@ -2671,7 +2741,7 @@ begin
       raise exception 'you cannot attack your own unit' using errcode = '42501';
     end if;
     ttpl := private.template_for(tgt.map_id, tgt.kind, tgt.asset_id, tgt.props);
-    if not exists (select 1 from public.unit_templates t where t.id = ttpl and t.category = 'ground') then
+    if not exists (select 1 from public.unit_templates t where t.id = ttpl and t.category in ('ground', 'naval')) then
       raise exception 'that target cannot be attacked on the ground' using errcode = '42501';
     end if;
     if strict and not exists (select 1 from public.layers l where l.id = tgt.layer_id and l.visible
@@ -2735,7 +2805,7 @@ as $$
         'moved', u.fresh or private.dist_m(u.start, u.pos) > 0.5,
         'heading', u.heading,
         'strength', coalesce(s.strength, u.max_strength), 'experience', coalesce(s.experience, 0), 'stationary_turns', coalesce(s.stationary_turns, 0),
-        'terrain', private.terrain_at(t.map_id, u.pos),
+        'terrain', case when u.category = 'naval' then 'open' else private.terrain_at(t.map_id, u.pos) end,
         'new', u.fresh, 'retreat', u.retreat, 'attacks', u.attacks, 'emit', u.emit) order by u.id)
       from units u left join public.unit_state s on s.feature_id = u.id), '[]'::jsonb),
     -- Squadrons at their final positions with airframe, loadout, missiles left and this turn's attacks.
@@ -2938,6 +3008,7 @@ as $$
   )
   select jsonb_build_object(
     'intel_km', (select (v ->> 'intel_km')::float8 from s),
+    'sea_check', (select coalesce((v ->> 'sea_check')::boolean, true) from s) and exists (select 1 from public.territories t where t.map_id = p.map_id),
     'own', coalesce((select jsonb_object_agg(m.id, jsonb_build_object(
         'template', m.name, 'category', m.category, 'max', m.max_strength, 'strength', coalesce(m.strength, m.max_strength),
         'experience', coalesce(m.experience, 0), 'stationary_turns', coalesce(m.stationary_turns, 0), 'engaged', private.engaged(m.id),
@@ -2949,7 +3020,7 @@ as $$
                              from unnest(m.weapon_ids) with ordinality w (wid, n) join public.weapon_profiles wp on wp.id = w.wid and wp.deleted_at is null), '[]'::jsonb)))
       from mine m), '{}'::jsonb),
     'seen', coalesce((select jsonb_object_agg(x.id, jsonb_build_object('band', private.band(coalesce(x.strength, x.max_strength) / x.max_strength, (select v from s)),
-                        'ground', x.category = 'ground'))
+                        'ground', x.category in ('ground', 'naval')))
       from seen x), '{}'::jsonb),
     -- Own engagements, naming only units this player can see on the map.
     'engagements', coalesce((select jsonb_agg(jsonb_build_object('id', e.id, 'turns', e.turns_engaged,
@@ -3063,6 +3134,9 @@ begin
   n := private.current_turn_number(p_map_id);
   for k, v in select * from jsonb_each(coalesce(p, '{}')) loop
     continue when not d ? k;
+    if k = 'capture_bases' and v #>> '{}' not in ('capture', 'destroy') then
+      raise exception 'bases in a taken country are captured or destroyed' using errcode = '22023';
+    end if;
     if jsonb_typeof(d -> k) = 'object' then
       if jsonb_typeof(v) <> 'object' or exists (select 1 from jsonb_each(v) x where not (d -> k) ? x.key or jsonb_typeof(x.value) <> 'number'
                                                    or (x.value #>> '{}')::float8 not between 0 and 1000000) then
@@ -3862,6 +3936,226 @@ as $$
 $$;
 
 -- ---------------------------------------------------------------------------
+-- 7e. Territory: countries change hands; ships stay at sea, ground units on land
+-- ---------------------------------------------------------------------------
+
+-- The country (if any) this point is in.
+create function private.territory_at(p_map_id uuid, pos float8[]) returns public.territories
+language sql stable set search_path = ''
+as $$
+  select t.* from public.territories t
+  where t.map_id = p_map_id and extensions.st_covers(t.geom, extensions.st_setsrid(extensions.st_makepoint(pos[1], pos[2]), 4326))
+  order by extensions.st_area(t.geom) limit 1;
+$$;
+
+-- Ships at sea, ground units on land, once the owner has loaded the countries (Territory window) and the
+-- setting is on. Squadrons and units without a template are free. Raises with a reason.
+create function private.check_surface(p_map_id uuid, p_tid uuid, pos float8[], p_name text) returns void
+language plpgsql stable set search_path = ''
+as $$
+declare
+  cat text := (select t.category from public.unit_templates t where t.id = p_tid);
+  land boolean;
+begin
+  if cat is null or cat = 'air' or pos is null then return; end if;
+  if not coalesce((private.combat_settings_for(p_map_id, private.current_turn_number(p_map_id)) ->> 'sea_check')::boolean, true) then return; end if;
+  if not exists (select 1 from public.territories t where t.map_id = p_map_id) then return; end if;
+  land := (private.territory_at(p_map_id, pos)).id is not null;
+  if cat = 'naval' and land then
+    raise exception '% is a ship: it has to stay at sea (place ships in a spawn zone drawn at sea, not in a country)', coalesce(nullif(p_name, ''), 'this unit') using errcode = '42501';
+  end if;
+  if cat = 'ground' and not land then
+    raise exception '% has to stay on land', coalesce(nullif(p_name, ''), 'this unit') using errcode = '42501';
+  end if;
+end $$;
+
+-- A ship's move may not cross land: points every ~10 km along the route (up to 100) must not lie more than
+-- 5 km inside a country in play (coastlines are approximate, so hugging a coast is fine).
+create function private.check_sea_route(p_map_id uuid, p_tid uuid, a float8[], b float8[], p_name text) returns void
+language plpgsql stable set search_path = ''
+as $$
+declare
+  n integer;
+  i integer;
+  pt extensions.geometry;
+  hit text;
+begin
+  if (select t.category from public.unit_templates t where t.id = p_tid) is distinct from 'naval' or a is null or b is null then return; end if;
+  if not coalesce((private.combat_settings_for(p_map_id, private.current_turn_number(p_map_id)) ->> 'sea_check')::boolean, true) then return; end if;
+  n := least(100, greatest(1, ceil(private.dist_m(a, b) / 10000)::integer));
+  for i in 1 .. n - 1 loop
+    pt := extensions.st_setsrid(extensions.st_makepoint(a[1] + (b[1] - a[1]) * i / n, a[2] + (b[2] - a[2]) * i / n), 4326);
+    select t.name into hit from public.territories t
+     where t.map_id = p_map_id and extensions.st_covers(t.geom, pt)
+       and extensions.st_distance(extensions.st_boundary(t.geom)::extensions.geography, pt::extensions.geography) > 5000 limit 1;
+    if hit is not null then
+      raise exception '% cannot sail across land (%)', coalesce(nullif(p_name, ''), 'this ship'), hit using errcode = '42501';
+    end if;
+  end loop;
+end $$;
+
+-- Owner: add (or with p_replace, set) the countries of the campaign. p: {"countries": [{"name", "geometry"}]}.
+-- Countries already loaded keep their holder; their shape is updated.
+create function public.save_territories(p_map_id uuid, p jsonb, p_replace boolean default false) returns integer
+language plpgsql volatile security definer set search_path = ''
+as $$
+declare
+  c jsonb;
+  g extensions.geometry;
+  n integer := 0;
+  names text[] := '{}';
+begin
+  perform private.need_map(p_map_id);
+  if jsonb_typeof(p -> 'countries') <> 'array' or jsonb_array_length(p -> 'countries') > 400 or octet_length(p::text) > 30000000 then
+    raise exception 'invalid countries' using errcode = '22023';
+  end if;
+  for c in select * from jsonb_array_elements(p -> 'countries') loop
+    if not private.str_ok(c -> 'name', 120) or char_length(coalesce(c ->> 'name', '')) = 0 then
+      raise exception 'a country needs a name' using errcode = '22023';
+    end if;
+    g := extensions.st_multi(extensions.st_collectionextract(extensions.st_makevalid(
+           extensions.st_setsrid(extensions.st_geomfromgeojson((c -> 'geometry')::text), 4326)), 3));
+    continue when g is null or extensions.st_isempty(g);
+    names := names || (c ->> 'name');
+    insert into public.territories (map_id, name, geom) values (p_map_id, c ->> 'name', g)
+    on conflict (map_id, name) do update set geom = excluded.geom;
+    n := n + 1;
+  end loop;
+  if p_replace then
+    delete from public.territories where map_id = p_map_id and not (name = any (names));
+  end if;
+  perform private.log(p_map_id, private.actor(), 'loaded countries', n || ' countries');
+  return n;
+end $$;
+
+-- Owner: change one country. p: holder_player_id (null = nobody), spawn, deleted.
+create function public.set_territory(p_id uuid, p jsonb) returns void
+language plpgsql volatile security definer set search_path = ''
+as $$
+declare t public.territories;
+begin
+  select * into t from public.territories where id = p_id;
+  if not found then raise exception 'country not found' using errcode = '42501'; end if;
+  perform private.need_map(t.map_id);
+  if coalesce((p ->> 'deleted')::boolean, false) then
+    delete from public.territories where id = p_id;
+    return;
+  end if;
+  if p ? 'holder_player_id' and nullif(p ->> 'holder_player_id', '') is not null
+     and not exists (select 1 from public.players x where x.id = (p ->> 'holder_player_id')::uuid and x.map_id = t.map_id) then
+    raise exception 'that player is not on this map' using errcode = '22023';
+  end if;
+  update public.territories x set
+    holder_player_id = case when p ? 'holder_player_id' then nullif(p ->> 'holder_player_id', '')::uuid else x.holder_player_id end,
+    spawn = case when p ? 'spawn' then coalesce((p ->> 'spawn')::boolean, false) else x.spawn end,
+    pending_side = case when p ? 'holder_player_id' then null else x.pending_side end,
+    pending_turns = case when p ? 'holder_player_id' then 0 else x.pending_turns end
+  where x.id = p_id;
+end $$;
+
+create function public.get_territories(p_map_id uuid) returns jsonb
+language plpgsql stable security definer set search_path = ''
+as $$ begin
+  perform private.need_map(p_map_id);
+  return private.territories_json(p_map_id, true);
+end $$;
+
+-- Squadrons landed at a base that was taken: to the nearest of their owner's bases with room, grounded next
+-- turn; with none anywhere, stranded.
+create function private.relocate_squadrons(p_base uuid, t public.turns, s jsonb) returns void
+language plpgsql volatile set search_path = ''
+as $$
+declare
+  q record;
+  b public.features;
+begin
+  for q in select u.feature_id, f.owner_player_id as owner, f.geometry from public.air_units u join public.features f on f.id = u.feature_id
+           where u.base_feature_id = p_base and u.state = 'landed' loop
+    b := null;
+    select x.* into b from public.features x
+     where x.map_id = t.map_id and x.owner_player_id = q.owner and x.id <> p_base and private.base_capacity(x) > 0
+       and (select count(*) from public.air_units y where y.base_feature_id = x.id and y.state = 'landed') < private.base_capacity(x)
+     order by private.dist_m(private.anchor(x.geometry), private.anchor(q.geometry)) limit 1;
+    if b.id is not null then
+      update public.air_units set base_feature_id = b.id, grounded_until = t.number + coalesce((s ->> 'grounded_turns')::integer, 1) where feature_id = q.feature_id;
+      update public.features set geometry = jsonb_build_object('type', 'Point', 'coordinates', to_jsonb(private.anchor(b.geometry))) where id = q.feature_id;
+    else
+      update public.air_units set base_feature_id = null, stranded = true where feature_id = q.feature_id;
+    end if;
+  end loop;
+end $$;
+
+-- Ground units of players standing in a country now (squadrons and ships never capture).
+create function private.occupants(p_map_id uuid, g extensions.geometry) returns table (owner uuid, side text, strength float8)
+language sql stable set search_path = ''
+as $$
+  select f.owner_player_id, private.side_of(f.owner_player_id), sum(coalesce(st.strength, tp.max_strength, 1))
+  from public.features f
+  join public.players pl on pl.id = f.owner_player_id and not pl.revoked
+  left join public.unit_templates tp on tp.id = private.template_for(f.map_id, f.kind, f.asset_id, f.props)
+  left join public.unit_state st on st.feature_id = f.id
+  where f.map_id = p_map_id and f.kind in ('symbol', 'asset') and f.geometry ->> 'type' = 'Point'
+    and coalesce(tp.category, 'ground') = 'ground' and coalesce(tp.air_capacity, 0) = 0   -- airbases do not hold ground
+    and not exists (select 1 from public.air_units q where q.feature_id = f.id)
+    and extensions.st_covers(g, extensions.st_setsrid(extensions.st_makepoint((f.geometry -> 'coordinates' ->> 0)::float8, (f.geometry -> 'coordinates' ->> 1)::float8), 4326))
+  group by f.owner_player_id;
+$$;
+
+-- At push, after combat: a country goes to the side whose ground units are the only ones in it, once they have
+-- held it uncontested for the capture turns in a row; the player of that side with the most strength there
+-- takes it. Airbases inside belonging to another side are captured (or destroyed, per settings), and squadrons
+-- landed on them fly to their own nearest base. Returns what changed hands.
+create function private.capture_territories(t public.turns) returns jsonb
+language plpgsql volatile set search_path = ''
+as $$
+declare
+  s jsonb := private.combat_settings_for(t.map_id, t.number);
+  need integer := greatest(1, coalesce((s ->> 'capture_turns')::integer, 1));
+  tr public.territories;
+  sides text[];
+  winner uuid;
+  n integer;
+  events jsonb := '[]';
+  b record;
+begin
+  for tr in select * from public.territories where map_id = t.map_id order by name loop
+    select coalesce(array_agg(distinct o.side), '{}') into sides from private.occupants(t.map_id, tr.geom) o;
+    if cardinality(sides) = 1 and sides[1] is distinct from (case when tr.holder_player_id is null then null else private.side_of(tr.holder_player_id) end) then
+      n := case when tr.pending_side = sides[1] then tr.pending_turns + 1 else 1 end;
+      if n >= need then
+        select o.owner into winner from private.occupants(t.map_id, tr.geom) o order by o.strength desc, o.owner limit 1;
+        events := events || jsonb_build_array(jsonb_build_object('name', tr.name, 'from', tr.holder_player_id, 'to', winner,
+          'from_name', (select x.name from public.players x where x.id = tr.holder_player_id), 'to_name', (select x.name from public.players x where x.id = winner)));
+        update public.territories set holder_player_id = winner, pending_side = null, pending_turns = 0 where id = tr.id;
+        -- Bases follow the land.
+        for b in select f.* from public.features f
+                 left join public.unit_templates tp on tp.id = private.template_for(f.map_id, f.kind, f.asset_id, f.props)
+                 where f.map_id = t.map_id and private.base_capacity(f) > 0 and coalesce(tp.category, 'ground') <> 'naval'
+                   and f.owner_player_id is not null and private.side_of(f.owner_player_id) <> sides[1]
+                   and extensions.st_covers(tr.geom, extensions.st_setsrid(extensions.st_makepoint((private.anchor(f.geometry))[1], (private.anchor(f.geometry))[2]), 4326)) loop
+          perform private.relocate_squadrons(b.id, t, s);
+          if s ->> 'capture_bases' = 'destroy' then
+            delete from public.features where id = b.id;
+          else
+            update public.features x set owner_player_id = winner,
+              props = (x.props - 'tint') || coalesce((select jsonb_build_object('tint', pl.color) from public.players pl where pl.id = winner and pl.color is not null), '{}')
+            where x.id = b.id;
+          end if;
+          events := events || jsonb_build_array(jsonb_build_object('name', tr.name, 'base', coalesce(nullif(b.props ->> 'name', ''), 'an airbase'),
+            'base_action', case when s ->> 'capture_bases' = 'destroy' then 'destroyed' else 'captured' end, 'to', winner,
+            'to_name', (select x.name from public.players x where x.id = winner)));
+        end loop;
+      else
+        update public.territories set pending_side = sides[1], pending_turns = n where id = tr.id;
+      end if;
+    elsif tr.pending_side is not null or tr.pending_turns <> 0 then
+      update public.territories set pending_side = null, pending_turns = 0 where id = tr.id;
+    end if;
+  end loop;
+  return events;
+end $$;
+
+-- ---------------------------------------------------------------------------
 -- 8. History, rollback, backup
 -- ---------------------------------------------------------------------------
 
@@ -3972,6 +4266,8 @@ as $$ begin
     'air_roles', coalesce((select jsonb_agg(to_jsonb(x)) from public.air_roles x where x.map_id = p_map_id), '[]'::jsonb),
     'air_units', coalesce((select jsonb_agg(to_jsonb(x)) from public.air_units x where x.map_id = p_map_id), '[]'::jsonb),
     'air_visibility', coalesce((select jsonb_agg(to_jsonb(x)) from public.air_visibility x where x.map_id = p_map_id), '[]'::jsonb),
+    'territories', coalesce((select jsonb_agg((to_jsonb(x) - 'geom') || jsonb_build_object('geometry', extensions.st_asgeojson(x.geom, 5)::jsonb))
+                             from public.territories x where x.map_id = p_map_id), '[]'::jsonb),
     'terrain_meta', (select jsonb_build_object('area', extensions.st_asgeojson(m.area)::jsonb, 'source', m.source, 'options', m.options)
                      from public.terrain_meta m where m.map_id = p_map_id));
 end $$;
@@ -4047,6 +4343,11 @@ begin
       from jsonb_array_elements(coalesce(p -> 'air_units', '[]')) e where exists (select 1 from public.features f where f.id::text = e ->> 'feature_id')));
   insert into public.air_visibility select * from jsonb_populate_recordset(null::public.air_visibility, coalesce(p -> 'air_visibility', '[]'))
     where player_id in (select id from public.players where map_id = mid);
+  insert into public.territories (id, map_id, name, geom, holder_player_id, spawn, pending_side, pending_turns)
+    select (e ->> 'id')::uuid, mid, e ->> 'name', extensions.st_multi(extensions.st_setsrid(extensions.st_geomfromgeojson((e -> 'geometry')::text), 4326)),
+           (select pl.id from public.players pl where pl.id::text = e ->> 'holder_player_id' and pl.map_id = mid),
+           coalesce((e ->> 'spawn')::boolean, false), e ->> 'pending_side', coalesce((e ->> 'pending_turns')::integer, 0)
+    from jsonb_array_elements(coalesce(p -> 'territories', '[]')) e;
   if p ? 'squadrons' and not p ? 'air_units' then
     perform private.squadrons_to_units(mid, p -> 'squadrons');
   end if;
@@ -4184,7 +4485,10 @@ begin
     'spawn_zones', coalesce((select jsonb_agg(jsonb_build_object('id', z.id, 'name', z.name, 'zone', z.zone) order by z.created_at)
                                from public.spawn_zones z
                               where z.map_id = p.map_id
-                                and (z.player_id = p.id or (z.team is not null and z.team = p.team) or (z.player_id is null and z.team is null))), '[]'::jsonb),
+                                and (z.player_id = p.id or (z.team is not null and z.team = p.team) or (z.player_id is null and z.team is null))), '[]'::jsonb)
+                   -- Countries this player holds that the owner made spawn zones.
+                   || coalesce((select jsonb_agg(jsonb_build_object('id', tr.id, 'name', tr.name, 'country', true) order by tr.name)
+                                from public.territories tr where tr.map_id = p.map_id and tr.spawn and tr.holder_player_id = p.id), '[]'::jsonb),
     'combat', private.player_combat(p),
     'air', private.player_air(p),
     -- Own units that are spawn points, where they stand now (they may be on a layer this player cannot see).
@@ -4314,7 +4618,7 @@ revoke all on public.app_meta, public.maps, public.layers, public.features, publ
   public.turns, public.turn_move_rules, public.allocations, public.drafts, public.snapshots, public.activity,
   public.tech_items, public.spawn_zones, public.weapon_profiles, public.unit_templates, public.unit_state, public.engagements,
   public.combat_settings, public.combat_previews, public.combat_reports, public.terrain_zones, public.terrain_meta,
-  public.airframes, public.air_weapon_families, public.air_weapons, public.air_roles, public.air_units, public.air_visibility
+  public.airframes, public.air_weapon_families, public.air_weapons, public.air_roles, public.air_units, public.air_visibility, public.territories
   from public, anon, authenticated;
 grant usage on schema public to anon, authenticated;
 grant usage on schema private to authenticated;
@@ -4331,7 +4635,7 @@ begin
   foreach t in array array['app_meta','maps','layers','features','assets','share_links','players','turns','turn_move_rules',
                            'allocations','drafts','snapshots','activity','tech_items','spawn_zones','weapon_profiles','unit_templates',
                            'unit_state','engagements','combat_settings','combat_previews','combat_reports','terrain_zones','terrain_meta',
-                           'airframes','air_weapon_families','air_weapons','air_roles','air_units','air_visibility'] loop
+                           'airframes','air_weapon_families','air_weapons','air_roles','air_units','air_visibility','territories'] loop
     execute format('alter table public.%I enable row level security', t);
     if t in ('maps','layers','features','assets','share_links','players','turns','turn_move_rules','allocations','drafts') then
       execute format('create policy %I on public.%I for all to authenticated using (private.is_admin()) with check (private.is_admin())', t || '_admin', t);
@@ -4361,7 +4665,7 @@ begin
         'get_combat_admin','save_weapon','save_unit_template','save_combat_settings','set_unit_state','end_engagement',
         'get_combat_inputs','save_combat_preview','get_combat_preview','replace_terrain','get_terrain','get_player_terrain','get_shared_terrain',
         'get_air_admin','save_airframe','save_air_family','save_air_weapon','save_squadron','delete_squadron','seed_air_families','set_loadout',
-        'save_air_role']) then
+        'save_air_role','save_territories','set_territory','get_territories']) then
       execute 'revoke all on function ' || r.sig || ' from public, anon';
       execute 'grant execute on function ' || r.sig || ' to authenticated';
       if r.proname in ('app_status', 'keepalive', 'get_shared_map', 'get_shared_terrain') then
@@ -4420,7 +4724,7 @@ begin
   end if;
 end $$;
 
-insert into public.app_meta (key, value) values ('schema_version', '11')
+insert into public.app_meta (key, value) values ('schema_version', '12')
 on conflict (key) do update set value = excluded.value, updated_at = now();
 
 commit;

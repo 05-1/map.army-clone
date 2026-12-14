@@ -177,7 +177,7 @@ function TemplatesTab({ backend, map, busy, run }: { backend: Backend; map: MapM
           <p className="tip">
             A unit gets its template from (first match): the "Unit template" in its properties, its tech item, or the first template with the same
             graphic or NATO symbol. Several presets share a NATO symbol (all tanks look alike), so link real units through tech items
-            or the "Unit template" property. Squadrons and naval units take no part in ground combat; ships are struck from the air.
+            or the "Unit template" property. Ships fight in the same engine as ground units; squadrons fight in the air phase.
           </p>
         </>
       )}
@@ -201,7 +201,7 @@ function TemplatesTab({ backend, map, busy, run }: { backend: Backend; map: MapM
             <select value={edit.category} onChange={(e) => set({ category: e.target.value as UnitTemplate['category'] })}>
               <option value="ground">Ground</option>
               <option value="air">Air (no ground combat yet)</option>
-              <option value="naval">Naval (no ground combat yet)</option>
+              <option value="naval">Naval (ships: fight ships and the shore, stay at sea)</option>
             </select>
           </Field>
           <Field label="Units drawn with" wide>

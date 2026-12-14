@@ -74,7 +74,8 @@ Players can buy their own reinforcements instead of you allocating them.
 
 Units fight when they have a **unit template** (Combat > Unit templates): max strength, armor, category, and one or more **weapons**
 (Combat > Weapons: attacks, AP, range, indirect). A unit gets its template from its properties ("Unit template"), from its tech item, or by
-matching the template's NATO symbol or graphic. Squadrons and naval units take no part in ground combat (see Air combat).
+matching the template's NATO symbol or graphic. Ships (naval templates) fight in the same engine: engagements and indirect
+fire against ships and the shore, coastal batteries against ships, with no terrain and never dug in. Squadrons fight in the air phase.
 
 - **Real-world presets:** Combat > Unit templates > "Start from a real unit…" (tanks, IFVs, infantry, artillery, rocket and missile
   launchers, air defence, early-warning radars, air bases, carriers, destroyers) fills the template and creates the weapons it carries;
@@ -130,7 +131,7 @@ map position. Strength is the number of aircraft; damage accumulates, and every 
   - **Tankers:** a tanker's details list the squadrons that need it this turn in priority order (↑ ↓); beyond its capacity they are forced home.
   - **Radar** button: your side's coverage. Enemy squadrons appear only inside it, with type and an estimate band.
 - **Order at push:** movement; air-to-air; AA auto-fire; HARMs; strikes; ground combat; refuelling (with what each tanker has left);
-  forced returns. Territory capture is not part of the game yet.
+  forced returns; territory capture.
   - Air-to-air: attackers that declared on a squadron fight it and its friends within 25 km. Beyond visual range, radar missiles fire at
     targets within min(missile range, detection range); detection = radar range × the target's signature; the side that detects first fires
     first, then the longer missile range, else both at once. Then IR missiles, then guns, at once.
@@ -148,6 +149,22 @@ map position. Strength is the number of aircraft; damage accumulates, and every 
   map: the selected squadron's reach, tanker circles, declared attacks, and any side's radar coverage (the "Radar" picker in the top bar).
 - **Sandbox** (Air > Sandbox): two squadrons with loadouts at a chosen distance, or a strike against a ground template with its AA.
 
+### Territory and the sea
+
+- **Countries in play** (Territory window): pan over the campaign area and press "Add the countries in view", or add one country by name.
+  Set who holds each at the start, and tick "Spawn zone" to let its holder place purchases anywhere in it. Every map (owner, players,
+  viewers, turn history) tints held countries in the holder's colour; players see what they and their team hold in a Territory section.
+- **Capture** at push, after combat: a country goes to the side whose ground units are the only ones in it, once they have held it like that
+  for the capture turns in a row (default 1); the player of that side with the most strength there takes it. Contested or empty: no change.
+  Squadrons, ships, airbases, revoked seats and units nobody is assigned to never hold ground. Every player's report lists what changed hands.
+- **Bases follow the land:** airbases a player held in a country that changes hands are captured by the new holder (or destroyed, a setting);
+  squadrons landed on them fly to their own nearest base with room and are grounded next turn, or are stranded if there is none.
+- **Sea and land:** with countries in play, ships stay at sea (and cannot sail across land, give or take 5 km of coastline) and ground units
+  stay on land; dragging is limited the same way. A country spawn zone is land, so place ships in a spawn zone drawn at sea. Ground units may
+  cross straits. Switch it off in the Territory window.
+- **Naval presets:** Combat > "Start from a real unit…" has destroyers, frigates, carriers and coastal batteries; "Start from a real weapon…"
+  has anti-ship missiles (Harpoon, NSM, Exocet, Oniks, Kalibr, YJ-18) and naval air defence (Aster 30, Redut, HHQ-9, SM-2/6, ESSM, Phalanx).
+
 ### Map tools
 
 - **Measure** (editor: ruler tool or M; player and viewer pages: Measure button): click points for a distance, or switch to Area for area and perimeter. Double-click, Enter or Finish ends it. Nothing is saved.
@@ -159,7 +176,7 @@ Everyone has a turn slider to step back through earlier turns. Under Manage > Hi
 ## Updating to a newer version
 
 1. Upload the new `release` folder the same way as in step 2, but leave `config.js` out of the upload (or re-enter your two values afterwards).
-2. Open the site. If it says "The database needs an upgrade", paste the new `setup.sql` into the Supabase SQL editor and run it. Schema 11 moves squadrons from schema 10 onto the map, landed at their bases, and lets every airframe carry every missile family. Since schema 8 it also switches on the PostGIS extension (in the `extensions` schema); if Supabase refuses, enable PostGIS under Database > Extensions and run the file again. Running it again is always safe: it keeps your data and rebuilds only functions and rules.
+2. Open the site. If it says "The database needs an upgrade", paste the new `setup.sql` into the Supabase SQL editor and run it. Schema 12 adds territory (no countries are in play until you add them). Schema 11 moves squadrons from schema 10 onto the map, landed at their bases, and lets every airframe carry every missile family. Since schema 8 it also switches on the PostGIS extension (in the `extensions` schema); if Supabase refuses, enable PostGIS under Database > Extensions and run the file again. Running it again is always safe: it keeps your data and rebuilds only functions and rules.
 
 ## If something stops working
 
@@ -252,6 +269,10 @@ Nothing in this table needs Supabase or GitHub. Each control calls a database fu
 | Air picture of a share link | Share > Air picture | `create_share_link`, `update_share_link` |
 | Air sandbox | Air > Sandbox | none (computed in the browser) |
 | Player loadout (landed only, instant) | Player page > squadron details > Change loadout | `set_loadout` |
+| **Territory** | | |
+| Countries in play: add in view or by name, remove one or all | Territory | `save_territories`, `set_territory` |
+| Who holds a country (start or override), spawn zone for its holder, capture in progress | Territory | `set_territory`, `get_territories` |
+| Capture turns, bases captured or destroyed, ships at sea and ground units on land; versioned per turn | Territory > Rules | `save_combat_settings` |
 | **History** | | |
 | View any past turn, unfiltered | Turn slider (bottom right), or Manage > History > View | `get_snapshot` |
 | Roll back | Manage > History and backup > Roll back to here | `rollback_to` |
@@ -303,6 +324,8 @@ Client checks exist only to make the pages pleasant. These hold no matter what a
   an engagement cannot move unless ordered to retreat. Combat can only be applied by a push, from a preview built on exactly the drafts,
   units and settings of that moment.
 - Players never receive weapon numbers, armor, or any other unit's exact strength; units beyond intel range are not described at all.
+- With countries in play and the setting on, a ship's move or placement must end at sea and may not cross land; a ground unit's must end on
+  land. A player's purchase in a country spawn zone must be in a country they hold. Captures are decided by the server at push.
 - Loadouts hold only researched missiles of families the airframe carries, within hardpoints and payload, and change only while landed.
   A squadron moves at most its speed from where it stands and must end within its combat radius of one of its player's bases or carriers
   (where they end the turn) or inside the refuel circle of one of their airborne tankers that is itself within reach of a real base.

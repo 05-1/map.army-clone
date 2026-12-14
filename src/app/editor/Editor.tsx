@@ -25,6 +25,8 @@ import { TechDialog, type TechTab } from './TechDialog';
 import { CombatDialog, type CombatTab } from './CombatDialog';
 import { AirDialog, type AirTab } from './AirDialog';
 import { setTerrain } from '../lib/terrainLayer';
+import { setTerritories } from '../lib/territoryLayer';
+import { TerritoryDialog } from './TerritoryDialog';
 import { TerrainLegend } from '../lib/TerrainLegend';
 import { TurnPanel } from './TurnPanel';
 import { useEd, type Tool } from './store';
@@ -123,6 +125,21 @@ function Workspace({ backend, who, meta, maps, setMaps, onSignOut, onSwitch, onP
     useEd.setState({ combat: c });
   }, [backend, meta.id]);
   const [terrainRev, setTerrainRev] = useState(0);
+  const [territoryOpen, setTerritoryOpen] = useState(false);
+  const refreshTerritory = useCallback(async () => {
+    useEd.setState({ territories: await backend.getTerritories(meta.id) });
+  }, [backend, meta.id]);
+  // Countries in play: reloaded after every push and rollback (the history grows); a past turn shows its own holders.
+  const historyLen = useEd((s) => s.bundle?.history.length ?? 0);
+  useEffect(() => {
+    void refreshTerritory().catch(() => {});
+  }, [refreshTerritory, historyLen]);
+  const territories = useEd((s) => s.territories);
+  const viewingTerr = useEd((s) => s.viewing?.territories);
+  const isViewing = useEd((s) => !!s.viewing);
+  useEffect(() => {
+    if (map) void setTerritories(map, isViewing ? viewingTerr : territories);
+  }, [map, territories, viewingTerr, isViewing]);
   // Terrain overlay: loaded when shown, reloaded after a (re)generation.
   useEffect(() => {
     if (!map) return;
@@ -353,6 +370,7 @@ function Workspace({ backend, who, meta, maps, setMaps, onSignOut, onSwitch, onP
         <button type="button" className="btn" title="Tech tree, player points and spawn zones" onClick={() => (useEd.setState({ zoneDraw: false }), setTeching('tree'))}>Tech</button>
         <button type="button" className="btn" title="Unit templates, weapons, combat settings, terrain, sandbox" onClick={() => setFighting('units')}>Combat</button>
         <button type="button" className="btn" title="Squadrons, airframes, roles, missiles, countermeasures, air settings, air sandbox" onClick={() => setFlying('squadrons')}>Air</button>
+        <button type="button" className="btn" title="Countries in play, who holds them, spawn zones, capture rules" onClick={() => setTerritoryOpen(true)}>Territory</button>
         {airSides.length > 0 && (
           <select className="compact" aria-label="Radar coverage on the map" title="Show one side's radar coverage (what it can see, at signature 1)" value={airCoverage ?? ''}
             onChange={(e) => useEd.setState({ airCoverage: e.target.value || null })}>
@@ -428,6 +446,7 @@ function Workspace({ backend, who, meta, maps, setMaps, onSignOut, onSwitch, onP
           prepare={() => st().select([])} onClose={() => setExporting(false)}
         />
       )}
+      {territoryOpen && <TerritoryDialog backend={backend} map={meta} mapView={map} refresh={async () => { await Promise.all([refreshTerritory(), refreshCombat()]); }} onClose={() => setTerritoryOpen(false)} />}
       {flying && <AirDialog backend={backend} map={meta} tab={flying} focus={airFocus} refresh={refreshAir} onClose={() => (setFlying(null), setAirFocus(null), void refreshAir().catch(() => {}))} />}
       {fighting && (
         <CombatDialog backend={backend} map={meta} tab={fighting} getMap={() => map} refresh={refreshCombat}

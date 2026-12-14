@@ -45,6 +45,13 @@ export const WEAPON_PRESETS: WeaponPreset[] = [
   indirect('MGM-140 ATACMS', 150, 20, 300),
   indirect('9M723 Iskander-M', 170, 25, 500),
   indirect('5-inch Mk 45 naval gun', 90, 12, 24),
+  indirect('130mm A-192M naval gun', 90, 12, 22),
+  direct('Anti-ship missiles', 'RGM-84 Harpoon', 150, 25, 125),
+  direct('Anti-ship missiles', 'Naval Strike Missile', 140, 25, 185),
+  direct('Anti-ship missiles', 'Exocet MM40 Block 3', 140, 25, 200),
+  direct('Anti-ship missiles', 'P-800 Oniks', 170, 30, 300),
+  direct('Anti-ship missiles', '3M-54 Kalibr', 180, 30, 660),
+  direct('Anti-ship missiles', 'YJ-18', 170, 30, 540),
   aa('MIM-104 Patriot PAC-3 MSE', 'radar', 120, 75, 120, 4),
   aa('MIM-104 Patriot PAC-2 GEM-T', 'radar', 160, 70, 130, 4),
   aa('S-400 48N6E3', 'radar', 250, 72, 130, 4),
@@ -64,13 +71,16 @@ export const WEAPON_PRESETS: WeaponPreset[] = [
   aa('RIM-66 SM-2 Block IIIC', 'radar', 170, 72, 130, 6),
   aa('RIM-174 SM-6', 'radar', 240, 75, 130, 4),
   aa('Phalanx CIWS', 'gun', 3.6, 45, 40, 6),
+  aa('Aster 30', 'radar', 120, 75, 130, 4),
+  aa('9M96 Redut', 'radar', 120, 72, 120, 4),
+  aa('HHQ-9', 'radar', 200, 70, 130, 4),
 ];
 
 export type TemplatePreset = Omit<UnitTemplate, 'id' | 'deleted_at' | 'weapon_ids' | 'asset_id'> & { group: string; weapons: string[] };
 
 const SIDC = {
   armour: 'SFGPUCA----F---', ifv: 'SFGPUCII---F---', infantry: 'SFGPUCI----F---', artillery: 'SFGPUCF----F---', rockets: 'SFGPUCFR---F---',
-  airDefence: 'SFGPUCD----F---', radar: 'SFGPUUMR---F---', airbase: 'SFGPIBA----H---', carrier: 'SFSPCLCV-------', destroyer: 'SFSPCLDD-------',
+  airDefence: 'SFGPUCD----F---', radar: 'SFGPUUMR---F---', airbase: 'SFGPIBA----H---', carrier: 'SFSPCLCV-------', destroyer: 'SFSPCLDD-------', frigate: 'SFSPCLFF-------',
 };
 const t = (group: string, name: string, o: Partial<TemplatePreset> & { weapons: string[] }): TemplatePreset =>
   ({ group, name, max_strength: 1000, armor: 10, category: 'ground', sidc: SIDC.armour, air_capacity: 0, aps: 0, sensor_m: 0, ...o });
@@ -117,5 +127,13 @@ export const TEMPLATE_PRESETS: TemplatePreset[] = [
   t('Naval', 'Gerald R. Ford-class carrier', { category: 'naval', max_strength: 5000, armor: 20, sidc: SIDC.carrier, air_capacity: 5, sensor_m: 400000, weapons: ['RIM-162 ESSM', 'Phalanx CIWS'] }),
   t('Naval', 'Admiral Kuznetsov carrier', { category: 'naval', max_strength: 4000, armor: 18, sidc: SIDC.carrier, air_capacity: 2, sensor_m: 250000, weapons: ['Tor-M2 9M338', '30mm 2A38 (Pantsir, Tunguska)'] }),
   t('Naval', 'Arleigh Burke-class destroyer', { category: 'naval', max_strength: 2000, armor: 12, sidc: SIDC.destroyer, sensor_m: 320000,
-    weapons: ['RIM-66 SM-2 Block IIIC', 'RIM-174 SM-6', 'RIM-162 ESSM', '5-inch Mk 45 naval gun', 'Phalanx CIWS'] }),
+    weapons: ['RIM-66 SM-2 Block IIIC', 'RIM-174 SM-6', 'RIM-162 ESSM', 'RGM-84 Harpoon', '5-inch Mk 45 naval gun', 'Phalanx CIWS'] }),
+  t('Naval', 'Type 055 destroyer', { category: 'naval', max_strength: 2400, armor: 12, sidc: SIDC.destroyer, sensor_m: 350000, weapons: ['HHQ-9', 'YJ-18'] }),
+  t('Naval', 'FREMM frigate', { category: 'naval', max_strength: 1500, armor: 10, sidc: SIDC.frigate, sensor_m: 250000, weapons: ['Aster 30', 'Exocet MM40 Block 3'] }),
+  t('Naval', 'Admiral Gorshkov frigate', { category: 'naval', max_strength: 1500, armor: 10, sidc: SIDC.frigate, sensor_m: 250000,
+    weapons: ['9M96 Redut', 'P-800 Oniks', '3M-54 Kalibr', '130mm A-192M naval gun'] }),
+  t('Naval', 'Constellation-class frigate', { category: 'naval', max_strength: 1400, armor: 9, sidc: SIDC.frigate, sensor_m: 250000,
+    weapons: ['RIM-162 ESSM', 'Naval Strike Missile'] }),
+  t('Coastal defence', 'Bastion-P coastal battery', { max_strength: 600, armor: 4, sidc: SIDC.rockets, sensor_m: 450000, weapons: ['P-800 Oniks'] }),
+  t('Coastal defence', 'NSM coastal battery', { max_strength: 500, armor: 3, sidc: SIDC.rockets, weapons: ['Naval Strike Missile'] }),
 ];
