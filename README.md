@@ -131,7 +131,7 @@ map position. Strength is the number of aircraft; damage accumulates, and every 
   - **Tankers:** a tanker's details list the squadrons that need it this turn in priority order (↑ ↓); beyond its capacity they are forced home.
   - **Radar** button: your side's coverage. Enemy squadrons appear only inside it, with type and an estimate band.
 - **Order at push:** movement; air-to-air; AA auto-fire; HARMs; strikes; ground combat; refuelling (with what each tanker has left);
-  forced returns; territory capture.
+  forced returns; region capture (see Regions).
   - Air-to-air: attackers that declared on a squadron fight it and its friends within 25 km. Beyond visual range, radar missiles fire at
     targets within min(missile range, detection range); detection = radar range × the target's signature; the side that detects first fires
     first, then the longer missile range, else both at once. Then IR missiles, then guns, at once.
@@ -149,19 +149,32 @@ map position. Strength is the number of aircraft; damage accumulates, and every 
   map: the selected squadron's reach, tanker circles, declared attacks, and any side's radar coverage (the "Radar" picker in the top bar).
 - **Sandbox** (Air > Sandbox): two squadrons with loadouts at a chosen distance, or a strike against a ground template with its AA.
 
-### Territory and the sea
+### Regions and the sea
 
-- **Countries in play** (Territory window): pan over the campaign area and press "Add the countries in view", or add one country by name.
-  Set who holds each at the start, and tick "Spawn zone" to let its holder place purchases anywhere in it. Every map (owner, players,
-  viewers, turn history) tints held countries in the holder's colour; players see what they and their team hold in a Territory section.
-- **Capture** at push, after combat: a country goes to the side whose ground units are the only ones in it, once they have held it like that
-  for the capture turns in a row (default 1); the player of that side with the most strength there takes it. Contested or empty: no change.
-  Squadrons, ships, airbases, revoked seats and units nobody is assigned to never hold ground. Every player's report lists what changed hands.
-- **Bases follow the land:** airbases a player held in a country that changes hands are captured by the new holder (or destroyed, a setting);
-  squadrons landed on them fly to their own nearest base with room and are grounded next turn, or are stranded if there is none.
-- **Sea and land:** with countries in play, ships stay at sea (and cannot sail across land, give or take 5 km of coastline) and ground units
-  stay on land; dragging is limited the same way. A country spawn zone is land, so place ships in a spawn zone drawn at sea. Ground units may
-  cross straits. Switch it off in the Territory window.
+- **Generate regions** (Regions window): pan over the campaign area and press "Generate regions for the countries in view", or add a country
+  by name. Every state and province of those countries comes into play (Natural Earth 1:10m admin-1, public domain, simplified and shipped
+  with the site as `regions.json`: no download, no key; `scripts/build-regions.mjs` rebuilds it). Each region belongs to its real country,
+  and each country's capital region is flagged (change it in the Countries table).
+- **Starting ownership:** give each country to a player, a team, or nobody (neutral). Teammates are friendly and never take each other's regions.
+  Any single region can be given to someone else by hand at any time.
+- **Capture** at push, after movement and combat: a region goes to a player when their side has a ground unit in it and no unit of any other
+  side (ground, air or naval) is in it. A neutral region falls to one ground unit. Leaving a region does not give it up; two hostile sides
+  inside: nothing changes. Air and naval units never capture. Units nobody is assigned to, and revoked seats, take no part.
+- **First-capture bonus:** the first time a region is ever captured, by anyone, its captor gets its SP bonus (default 10, set per region),
+  written to the points ledger and added to their balance at push. Recaptures pay nothing; starting ownership and surrenders do not count.
+- **Capital loss:** taking a country's capital makes it surrender. Front lines are kept: regions anyone else holds stay theirs; the regions the
+  surrendered side still holds go to the captor. The surrendered side's units in that country stay where they are and are flagged in the
+  Regions window ("Select its units") for you to decide on.
+- **Push preview** (turn panel, "Regions at push"): every region that will change hands, every surrender and every bonus, on the drafts marked
+  ready and the combat preview. Give a region to someone else, skip it, change a bonus, or call off a surrender; the push applies exactly that.
+  The capture log is stored with the turn's snapshot; every player's report lists the changes.
+- **Facilities:** buildings can only be built in a region their buyer (or their team) owns (`can_build_in(region, player)`), when regions are in
+  play; switch it off in the Regions window.
+- **Map:** owned regions are filled in their owner's colour (35%), neutral ones are empty; borders between different owners are drawn thick
+  and dark (the front lines), borders within one owner's land thin. Everyone sees it (owner, players, view links, turn history), can switch
+  it off ("Regions" button), and gets a legend with each owner's colour and count.
+- **Sea and land:** with regions in play, ships stay at sea (and cannot sail across land, give or take 5 km of coastline) and ground units stay
+  on land; dragging and placing are limited the same way. Ground units may cross straits. Switch it off in the Regions window.
 - **Naval presets:** Combat > "Start from a real unit…" has destroyers, frigates, carriers and coastal batteries; "Start from a real weapon…"
   has anti-ship missiles (Harpoon, NSM, Exocet, Oniks, Kalibr, YJ-18) and naval air defence (Aster 30, Redut, HHQ-9, SM-2/6, ESSM, Phalanx).
 
@@ -176,7 +189,7 @@ Everyone has a turn slider to step back through earlier turns. Under Manage > Hi
 ## Updating to a newer version
 
 1. Upload the new `release` folder the same way as in step 2, but leave `config.js` out of the upload (or re-enter your two values afterwards).
-2. Open the site. If it says "The database needs an upgrade", paste the new `setup.sql` into the Supabase SQL editor and run it. Schema 12 adds territory (no countries are in play until you add them). Schema 11 moves squadrons from schema 10 onto the map, landed at their bases, and lets every airframe carry every missile family. Since schema 8 it also switches on the PostGIS extension (in the `extensions` schema); if Supabase refuses, enable PostGIS under Database > Extensions and run the file again. Running it again is always safe: it keeps your data and rebuilds only functions and rules.
+2. Open the site. If it says "The database needs an upgrade", paste the new `setup.sql` into the Supabase SQL editor and run it. Schema 13 replaces schema 12's country-level territory with regions (states and provinces): generate them in the Regions window; nothing is in play until you do. Schema 11 moves squadrons from schema 10 onto the map, landed at their bases, and lets every airframe carry every missile family. Since schema 8 it also switches on the PostGIS extension (in the `extensions` schema); if Supabase refuses, enable PostGIS under Database > Extensions and run the file again. Running it again is always safe: it keeps your data and rebuilds only functions and rules.
 
 ## If something stops working
 
@@ -269,10 +282,16 @@ Nothing in this table needs Supabase or GitHub. Each control calls a database fu
 | Air picture of a share link | Share > Air picture | `create_share_link`, `update_share_link` |
 | Air sandbox | Air > Sandbox | none (computed in the browser) |
 | Player loadout (landed only, instant) | Player page > squadron details > Change loadout | `set_loadout` |
-| **Territory** | | |
-| Countries in play: add in view or by name, remove one or all | Territory | `save_territories`, `set_territory` |
-| Who holds a country (start or override), spawn zone for its holder, capture in progress | Territory | `set_territory`, `get_territories` |
-| Capture turns, bases captured or destroyed, ships at sea and ground units on land; versioned per turn | Territory > Rules | `save_combat_settings` |
+| **Regions** | | |
+| Generate regions for the countries in view, add a country, remove one or all | Regions | `save_regions`, `set_country` |
+| Starting owner of a country (player, team, neutral), its capital | Regions > Countries | `set_country` |
+| Owner of any one region (manual override), its first-capture bonus, "captured before" | Regions > Regions | `set_region` |
+| Surrenders: units flagged for you, clear a surrender | Regions > Countries | `get_regions`, `set_country` |
+| Points ledger (first-capture bonuses) | Regions > Points ledger | `get_regions` |
+| Default bonus, facilities only in owned regions, ships at sea and ground units on land; versioned per turn | Regions > Rules | `save_combat_settings` |
+| Push preview: region flips, surrenders, bonuses; override any of them | Turn > Regions at push | `get_capture_preview`, `set_capture_overrides` |
+| Capture log of a turn | Stored with the snapshot (`capture_log`) | `push_turn` |
+| Regions overlay and legend | "Map: regions" (editor), "Regions" (player and viewer pages) | (display) |
 | **History** | | |
 | View any past turn, unfiltered | Turn slider (bottom right), or Manage > History > View | `get_snapshot` |
 | Roll back | Manage > History and backup > Roll back to here | `rollback_to` |
@@ -324,8 +343,9 @@ Client checks exist only to make the pages pleasant. These hold no matter what a
   an engagement cannot move unless ordered to retreat. Combat can only be applied by a push, from a preview built on exactly the drafts,
   units and settings of that moment.
 - Players never receive weapon numbers, armor, or any other unit's exact strength; units beyond intel range are not described at all.
-- With countries in play and the setting on, a ship's move or placement must end at sea and may not cross land; a ground unit's must end on
-  land. A player's purchase in a country spawn zone must be in a country they hold. Captures are decided by the server at push.
+- With regions in play and the setting on, a ship's move or placement must end at sea and may not cross land; a ground unit's must end on
+  land. A building may only be placed in a region its buyer or their team owns. Captures, bonuses and surrenders are decided by the server at
+  push, from the units as they stand after combat, with the owner's overrides.
 - Loadouts hold only researched missiles of families the airframe carries, within hardpoints and payload, and change only while landed.
   A squadron moves at most its speed from where it stands and must end within its combat radius of one of its player's bases or carriers
   (where they end the turn) or inside the refuel circle of one of their airborne tankers that is itself within reach of a real base.
@@ -361,7 +381,11 @@ Both basemaps are free and need no key. Fine for a private game; check the terms
 | Satellite | Esri World Imagery | Attribution required. Esri expects an ArcGIS account for production apps |
 | Topo | OpenTopoMap | CC-BY-SA, volunteer-run, max zoom 17, no bulk downloading |
 
-Country borders for spawn zones: Natural Earth 1:50m (public domain) via the world-atlas package (ISC), in `countries.json`. Borders are simplified and follow Natural Earth's de facto boundaries; disputed areas may not match what your players expect.
+Country borders for spawn zones: Natural Earth 1:50m (public domain) via the world-atlas package (ISC), in `countries.json`.
+
+Regions: Natural Earth 1:10m admin-1 states and provinces, and populated places for the capitals (public domain), simplified with
+mapshaper (shared borders kept) into `regions.json` by `scripts/build-regions.mjs`. Capitals follow Natural Earth's "Admin-0 capital"; change
+any in the Regions window. Borders are simplified and follow Natural Earth's de facto boundaries; disputed areas may not match what your players expect.
 
 Terrain: OpenStreetMap data (© OpenStreetMap contributors, ODbL) through OpenFreeMap's free vector tiles (OpenMapTiles schema). The generated
 zones are a derived database; for a private game that is fine, but if you publish the terrain itself, ODbL asks you to credit OpenStreetMap and

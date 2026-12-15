@@ -10,6 +10,12 @@ import type { CombatAdmin, UnitTemplate, WeaponProfile } from '../lib/types';
 import type { Allocation, Asset, Change, Economy, Feature, Layer, MapMeta, Player, ShareLink, SnapshotPayload, SpawnZone, TechItem, Turn, TurnBundle } from '../lib/types';
 import type { PreparedUpload } from '../lib/upload';
 
+export interface RegionAdmin {
+  regions: import('../lib/types').RegionView[];
+  countries: { a3: string; name: string; surrendered_turn: number | null; surrendered_to: string | null; flagged: string[] }[];
+  ledger: { turn: number; player: string; player_name: string | null; spawn: number; note: string | null; rolled_back: boolean }[];
+}
+
 export interface NewLink {
   mode: 'live' | 'snapshot';
   visibleLayers: string[] | null;
@@ -260,10 +266,15 @@ export class Backend {
   seedAirFamilies = (mapId: string) => this.rpc<number>('seed_air_families', { p_map_id: mapId });
   saveAirWeapon = (mapId: string, w: Partial<import('../lib/types').AirWeapon> & { deleted?: boolean }) => this.rpc<string>('save_air_weapon', { p_map_id: mapId, p: w });
   saveSquadron = (mapId: string, q: Partial<import('../lib/types').Squadron>) => this.rpc<string>('save_squadron', { p_map_id: mapId, p: q });
-  getTerritories = (mapId: string) => this.rpc<import('../lib/types').TerritoryView[]>('get_territories', { p_map_id: mapId });
-  saveTerritories = (mapId: string, countries: { name: string; geometry: unknown }[], replace = false) =>
-    this.rpc<number>('save_territories', { p_map_id: mapId, p: { countries }, p_replace: replace });
-  setTerritory = (id: string, p: { holder_player_id?: string | null; spawn?: boolean; deleted?: boolean }) => this.rpc<void>('set_territory', { p_id: id, p });
+  getRegions = (mapId: string) => this.rpc<RegionAdmin>('get_regions', { p_map_id: mapId });
+  saveRegions = (mapId: string, regions: { code: string; name: string; country: string; a3: string; capital: boolean; geometry: unknown }[], replace = false) =>
+    this.rpc<number>('save_regions', { p_map_id: mapId, p: { regions }, p_replace: replace });
+  setCountry = (mapId: string, a3: string, p: { owner_player_id?: string | null; owner_team?: string | null; capital?: string; deleted?: boolean; clear_surrender?: boolean }) =>
+    this.rpc<void>('set_country', { p_map_id: mapId, p_a3: a3, p });
+  setRegion = (id: string, p: { owner_player_id?: string | null; owner_team?: string | null; bonus_sp?: number | null; ever_captured?: boolean }) =>
+    this.rpc<void>('set_region', { p_id: id, p });
+  getCapturePreview = (turnId: string) => this.rpc<import('../lib/types').CapturePlan>('get_capture_preview', { p_turn_id: turnId });
+  setCaptureOverrides = (turnId: string, p: import('../lib/types').CaptureOverrides) => this.rpc<void>('set_capture_overrides', { p_turn_id: turnId, p });
   saveAirRole = (mapId: string, r: Partial<import('../lib/types').AirRole> & { deleted?: boolean }) => this.rpc<string>('save_air_role', { p_map_id: mapId, p: r });
   deleteSquadron = (id: string) => this.rpc<void>('delete_squadron', { p_id: id });
 

@@ -21,7 +21,8 @@ import type { BasemapId, Feature, PlayerAllocation, Pos, TechItem, Zone } from '
 import '../styles.css';
 import { announceDraft, closeChannel, fetchHistory, fetchState, fetchTerrain, join, openChannel, sb, setReady, type JoinResult } from './client';
 import { setTerrain } from '../lib/terrainLayer';
-import { setTerritories } from '../lib/territoryLayer';
+import { setRegions } from '../lib/regionLayer';
+import { RegionLegend } from '../lib/RegionLegend';
 import { TerrainLegend } from '../lib/TerrainLegend';
 import { PlayController } from './controller';
 import { AirBox, AirReportPart, EnemySquadron, SquadronDetails } from './AirPanel';
@@ -74,14 +75,16 @@ function Game({ token }: { token: string }) {
     }, (e) => usePlay.getState().say((e as Error).message));
   }, [terrainOn, playerId]);
   const [exporting, setExporting] = useState(false);
-  // Countries in play, tinted by holder; a past turn shows who held what then.
-  const liveTerr = usePlay((s) => s.state?.territories);
-  const pastTerr = usePlay((s) => s.viewing?.territories);
+  // Regions: owners and front lines; a past turn shows who owned what then.
+  const liveRegions = usePlay((s) => s.state?.regions);
+  const pastRegions = usePlay((s) => s.viewing?.regions);
   const isPast = usePlay((s) => !!s.viewing);
+  const shownRegions = isPast ? pastRegions : liveRegions;
+  const [regionsOn, setRegionsOn] = useState(true);
   const [mapReady, setMapReady] = useState(false);
   useEffect(() => {
-    if (mapRef.current && mapReady) void setTerritories(mapRef.current, isPast ? pastTerr : liveTerr);
-  }, [liveTerr, pastTerr, isPast, mapReady]);
+    if (mapRef.current && mapReady) void setRegions(mapRef.current, shownRegions, regionsOn);
+  }, [shownRegions, regionsOn, mapReady]);
   const measureRef = useRef<Measure | null>(null);
   const [measured, setMeasured] = useState<MeasureState>(MEASURE_IDLE);
   const tool = usePlay((s) => s.tool);
@@ -249,6 +252,7 @@ function Game({ token }: { token: string }) {
             )}
             <button type="button" className={`btn sm${tool === 'measure' ? ' on' : ''}`} aria-pressed={tool === 'measure'} onClick={() => usePlay.getState().setTool(tool === 'measure' ? 'select' : 'measure')}>Measure</button>
             <button type="button" className="btn sm" onClick={() => setExporting(true)}>Export</button>
+            {(shownRegions?.length ?? 0) > 0 && <button type="button" className={`btn sm${regionsOn ? ' on' : ''}`} aria-pressed={regionsOn} onClick={() => setRegionsOn(!regionsOn)}>Regions</button>}
             <button type="button" className={`btn sm${terrainOn ? ' on' : ''}`} aria-pressed={terrainOn} onClick={() => setTerrainOn(!terrainOn)}>Terrain</button>
             <div className="seg compact" role="group" aria-label="Basemap">
               {BASEMAP_IDS.map((id) => (
@@ -268,7 +272,7 @@ function Game({ token }: { token: string }) {
                 <TechBox openTree={() => setTreeOpen(true)} />
                 <Tools />
                 <AirBox />
-                <TerritoryBox />
+                <RegionsBox />
                 <DraftList />
                 <LastTurn />
                 <CombatReportBox />
@@ -281,6 +285,7 @@ function Game({ token }: { token: string }) {
           {treeOpen && <TechModal onClose={() => setTreeOpen(false)} />}
           {tool === 'measure' && <div className="measurebox right"><MeasurePanel m={measureRef.current} s={measured} onClose={() => usePlay.getState().setTool('select')} /></div>}
           {terrainOn && <TerrainLegend empty={terrainEmpty} />}
+          {regionsOn && <RegionLegend regions={shownRegions} />}
           {exporting && (
             <ExportDialog
               map={mapRef.current} title={`${state.map.name} · ${state.player.name}`} attribution={attributionText(BASEMAPS[basemap].attribution)}
@@ -766,23 +771,23 @@ function OtherCombat({ fid }: { fid: string }) {
   return <p>Estimated condition: <span className={`band ${seen.band.replace(' ', '-')}`}>{seen.band}</span></p>;
 }
 
-/** Countries in play: who holds what, and where this player may place purchases. */
-function TerritoryBox() {
-  const list = usePlay((s) => s.state!.territories);
+/** Regions: what this player and their team hold, the capitals, and first-capture bonuses received. */
+function RegionsBox() {
+  const list = usePlay((s) => s.state!.regions);
   const me = usePlay((s) => s.state!.player);
+  const ledger = usePlay((s) => s.state!.ledger);
   if (!list?.length) return null;
-  const mine = list.filter((t) => t.holder === me.id);
-  const team = me.team ? list.filter((t) => t.holder !== me.id && t.holder_team === me.team) : [];
-  const counts = new Map<string, { name: string; color: string | null; n: number }>();
-  for (const t of list) if (t.holder) counts.set(t.holder, { name: t.holder_name ?? '?', color: t.color, n: (counts.get(t.holder)?.n ?? 0) + 1 });
+  const mine = list.filter((r) => r.owner === me.id || (!!me.team && r.owner_team === me.team));
+  const caps = mine.filter((r) => r.capital);
   return (
     <section className="section">
-      <header><h3>Territory</h3></header>
+      <header><h3>Regions</h3></header>
       <p className="tip">
-        You hold {mine.length ? mine.map((t) => `${t.name}${t.spawn ? ' (spawn zone)' : ''}`).join(', ') : 'no country'}{team.length ? `; your team ${team.map((t) => t.name).join(', ')}` : ''}.
-        A country changes hands at push when only one side's ground units stand in it. Airbases in it go with it.
+        You{me.team ? ' and your team' : ''} hold {mine.length} of {list.length} regions{caps.length ? `, with the capital${caps.length === 1 ? '' : 's'} ${caps.map((r) => r.name).join(', ')}` : ''}.
+        At push, a region goes to a side with a ground unit in it and no enemy unit of any kind. Taking a country's capital makes it surrender.
+        Facilities can only be built in regions you hold.
       </p>
-      <p className="tip">{[...counts.values()].map((c) => `${c.name} ${c.n}`).join(' · ')}{list.some((t) => !t.holder) ? ` · unheld ${list.filter((t) => !t.holder).length}` : ''}</p>
+      {(ledger?.length ?? 0) > 0 && <p className="tip">First-capture bonuses: {ledger!.slice(0, 5).map((l) => `+${l.spawn} SP (${(l.note ?? '').replace('First capture of ', '')}, turn ${l.turn})`).join(' · ')}</p>}
     </section>
   );
 }
@@ -791,7 +796,8 @@ function TerritoryBox() {
 function CombatReportBox() {
   const r = usePlay((s) => s.state!.combat?.report);
   const a = r?.air;
-  if (!r || (!r.own.length && !r.engagements.length && !r.territory?.length && !(a && (a.squadrons.length || a.strikes.length || a.downed)))) return null;
+  const rg = r?.regions;
+  if (!r || (!r.own.length && !r.engagements.length && !rg?.flips.length && !rg?.surrenders.length && !(a && (a.squadrons.length || a.strikes.length || a.downed)))) return null;
   return (
     <section className="section">
       <header><h3>Combat report, turn {r.turn}</h3></header>
@@ -815,12 +821,13 @@ function CombatReportBox() {
         </p>
       ))}
       <AirReportPart />
-      {(r.territory?.length ?? 0) > 0 && (
+      {rg && (rg.flips.length > 0 || rg.surrenders.length > 0) && (
         <>
-          <h4>Territory</h4>
+          <h4>Regions</h4>
           <ul className="changes">
-            {r.territory!.map((e, i) => (
-              <li key={i}><div className="row"><span>{e.base ? `${e.base[0].toUpperCase()}${e.base.slice(1)} in ${e.name}: ${e.base_action} (${e.to_name ?? '?'})` : `${e.name}: taken by ${e.to_name ?? '?'}${e.from_name ? ` from ${e.from_name}` : ''}`}</span></div></li>
+            {rg.surrenders.map((e, i) => <li key={`s${i}`}><div className="row"><span><strong>{e.country} surrendered</strong> to {e.to_name ?? '?'}: its capital {e.capital} fell{e.regions ? `, ${e.regions} more region${e.regions === 1 ? '' : 's'} went with it` : ''}</span></div></li>)}
+            {rg.flips.map((e, i) => (
+              <li key={i}><div className="row"><span>{e.name}{e.capital ? ' ★' : ''}: taken by {e.to_name ?? 'nobody'}{e.from_name ? ` from ${e.from_name}` : ''}{e.bonus > 0 ? ` · +${e.bonus} SP first-capture bonus` : ''}</span></div></li>
             ))}
           </ul>
         </>

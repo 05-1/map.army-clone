@@ -1,6 +1,5 @@
 // Everything the player page may ask of the backend: five RPCs and one realtime channel.
 // There are no table reads or writes here because players have no table privileges to use.
-import { loadCountries } from '../lib/countries';
 import { createClient, type RealtimeChannel } from '@supabase/supabase-js';
 import { liveChannelName, SUPABASE_KEY, SUPABASE_URL } from '../lib/supabase';
 import type { Change, PlayerState, SnapshotPayload } from '../lib/types';
@@ -59,17 +58,7 @@ export function join(token: string, pin: string | null = null): Promise<JoinResu
 
 /** Null when this browser no longer holds the seat (revoked, link regenerated, or opened elsewhere). */
 export async function fetchState(playerId: string): Promise<PlayerState | null> {
-  const s = must(await sb!.rpc('get_player_state', { p_player_id: playerId })) as PlayerState | null;
-  // Countries that are spawn zones come by name; their shapes are in countries.json (same file as the overlay).
-  if (s?.spawn_zones.some((z) => z.country)) {
-    try {
-      const all = new Map((await loadCountries()).map((c) => [c.name, c.geometry]));
-      s.spawn_zones = s.spawn_zones.flatMap((z) => (!z.country ? [z] : z.name && all.has(z.name) ? [{ ...z, zone: all.get(z.name)! }] : []));
-    } catch {
-      s.spawn_zones = s.spawn_zones.filter((z) => !z.country);   // no shapes: the server still allows them
-    }
-  }
-  return s;
+  return must(await sb!.rpc('get_player_state', { p_player_id: playerId })) as PlayerState | null;
 }
 
 export async function fetchHistory(playerId: string, turn: number): Promise<SnapshotPayload | null> {

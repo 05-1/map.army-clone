@@ -399,3 +399,10 @@ input:disabled, select:disabled { opacity: 0.45; }
 .revealed { border: 1px solid var(--accent); border-radius: 6px; padding: 6px 8px; font-size: 12px; }
 .sqline { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .note.warn { color: var(--warn, #ff9f0a); }
+
+/* ---------- regions ---------- */
+.regionlegend { position: absolute; right: 12px; bottom: 44px; z-index: 4; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 10px; display: grid; gap: 3px; font-size: 12px; max-height: 40vh; overflow-y: auto; min-width: 140px; }
+.regionlegend .mute { color: var(--mute); }
+.capture td select, .capture td input { max-width: 160px; }
+.linkish { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-decoration: underline dotted; cursor: pointer; }

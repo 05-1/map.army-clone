@@ -10,6 +10,7 @@ import type { Allocation, Draft, Feature, MapMeta, Player, Turn, Zone } from '..
 import type { Backend, TurnPatch } from './backend';
 import { useEd } from './store';
 import { CombatReview, ensureCombatPreview } from './CombatReview';
+import { RegionPreview } from './RegionPreview';
 import { Field, IconButton, Section } from './ui';
 
 interface Props {
@@ -126,6 +127,7 @@ export function TurnPanel({ backend, map, settle, refresh, reload }: Props) {
       <Allocations backend={backend} turn={turn} act={act} />
       <Drafts backend={backend} turn={turn} act={act} />
       {turn.status === 'locked' && <CombatReview backend={backend} turn={turn} />}
+      <RegionPreview backend={backend} turn={turn} />
     </>
   );
 }
