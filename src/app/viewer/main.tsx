@@ -7,7 +7,8 @@ import { MEASURE_IDLE, MeasurePanel } from '../lib/MeasurePanel';
 import { ExportDialog } from '../lib/ExportDialog';
 import { attributionText } from '../lib/exportmap';
 import { setTerrain } from '../lib/terrainLayer';
-import { setTerritories } from '../lib/territoryLayer';
+import { setRegions } from '../lib/regionLayer';
+import { RegionLegend } from '../lib/RegionLegend';
 import { TerrainLegend } from '../lib/TerrainLegend';
 import type { FeatureCollection } from 'geojson';
 import { createRoot } from 'react-dom/client';
@@ -17,7 +18,7 @@ import { createMap } from '../lib/mapview';
 import { HIT_LAYERS, SceneRenderer } from '../lib/scene';
 import { liveChannelName, publicAssetUrl, supabase } from '../lib/supabase';
 import { TurnSlider } from '../lib/TurnSlider';
-import type { BasemapId, Feature, HistoryEntry, Pos, SharedPayload } from '../lib/types';
+import type { BasemapId, Feature, HistoryEntry, Pos, RegionView, SharedPayload } from '../lib/types';
 import '../styles.css';
 
 const POLL_MS = 60_000;
@@ -43,6 +44,12 @@ function Viewer({ token }: { token: string }) {
   const [title, setTitle] = useState('');
   const [measuring, setMeasuring] = useState(false);
   const [terrainOn, setTerrainOn] = useState(false);
+  // Regions: owners and front lines, on by default when the map has them.
+  const [shownRegions, setShownRegions] = useState<RegionView[] | null>(null);
+  const [regionsOn, setRegionsOn] = useState(true);
+  useEffect(() => {
+    if (mapRef.current) void setRegions(mapRef.current, shownRegions, regionsOn);
+  }, [shownRegions, regionsOn]);
   const [terrainEmpty, setTerrainEmpty] = useState(false);
   useEffect(() => {
     const m = mapRef.current;
@@ -85,7 +92,7 @@ function Viewer({ token }: { token: string }) {
       const p = data.current;
       if (!p || !renderer) return;
       renderer.update(p.layers, p.features, new Map(p.assets.map((a) => [a.id, a])));
-      if (mapRef.current) void setTerritories(mapRef.current, (p as { territories?: import('../lib/types').TerritoryView[] }).territories);
+      setShownRegions((p as { regions?: RegionView[] }).regions ?? null);
     };
 
     const stop = () => {
@@ -213,6 +220,7 @@ function Viewer({ token }: { token: string }) {
             <span className="grow" />
             <button type="button" className={`btn sm${measuring ? ' on' : ''}`} aria-pressed={measuring} onClick={() => (setMeasuring(!measuring), setPicked(null))}>Measure</button>
             <button type="button" className="btn sm" onClick={() => setExporting(true)}>Export</button>
+            {(shownRegions?.length ?? 0) > 0 && <button type="button" className={`btn sm${regionsOn ? ' on' : ''}`} aria-pressed={regionsOn} onClick={() => setRegionsOn(!regionsOn)}>Regions</button>}
             <button type="button" className={`btn sm${terrainOn ? ' on' : ''}`} aria-pressed={terrainOn} onClick={() => setTerrainOn(!terrainOn)}>Terrain</button>
             <div className="seg compact" role="group" aria-label="Basemap">
               {BASEMAP_IDS.map((id) => (
@@ -232,6 +240,7 @@ function Viewer({ token }: { token: string }) {
           </div>
           {picked && <Details f={picked} onClose={() => setPicked(null)} />}
           {terrainOn && <TerrainLegend empty={terrainEmpty} />}
+          {regionsOn && <RegionLegend regions={shownRegions} />}
           {measuring && <div className="measurebox"><MeasurePanel m={measureRef.current} s={measured} onClose={() => setMeasuring(false)} /></div>}
           {exporting && (
             <ExportDialog

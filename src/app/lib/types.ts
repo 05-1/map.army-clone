@@ -102,24 +102,41 @@ export interface ShareLink {
   air_picture?: string;
 }
 
-/** A country in play: who holds it (public). The owner also sees a capture in progress. */
-export interface TerritoryView {
+/** A region in play (public): its owner (a player, a team, or nobody) and colour. The owner also sees the bonus. */
+export interface RegionView {
   id: string;
+  code: string;
   name: string;
-  holder: string | null;
-  holder_name: string | null;
-  holder_team?: string | null;
+  a3: string;
+  capital: boolean;
+  owner: string | null;
+  owner_team: string | null;
+  owner_name: string | null;
   color: string | null;
-  spawn: boolean;
-  pending_side?: string | null;
-  pending_turns?: number;
-  area_km2?: number;
+  bonus_sp?: number | null;
+  ever_captured?: boolean;
+  captured_turn?: number | null;
+}
+
+/** What the push will do to regions (owner): flips, surrenders, and the overrides they came out of. */
+export interface CapturePlan {
+  flips: { region: string; name: string; a3: string; capital: boolean; from: string | null; from_team: string | null; to: string | null;
+    computed_to: string | null; bonus: number; skipped?: boolean; overridden?: boolean }[];
+  surrenders: { a3: string; country: string; capital: string; from: string | null; from_team: string | null; to: string; skipped: boolean;
+    regions: { region: string; name: string }[]; flagged: string[] }[];
+  overrides?: CaptureOverrides;
+  combat_stale?: boolean;
+}
+export interface CaptureOverrides {
+  regions?: Record<string, 'skip' | { owner_player_id: string | null }>;
+  bonus?: Record<string, number>;
+  surrenders?: Record<string, 'skip'>;
 }
 
 /** What get_shared_map() returns to a viewer. */
 export interface SharedPayload {
   map: { name: string; basemap: BasemapId; center: Pos; zoom: number };
-  territories?: TerritoryView[];
+  regions?: RegionView[];
   layers: Pick<Layer, 'id' | 'name' | 'z'>[];
   features: Feature[];
   assets: Asset[];
@@ -353,7 +370,7 @@ export interface PlayerAllocation extends Pick<Allocation, 'id' | 'asset_id' | '
 /** What get_player_state() returns to a player. */
 export interface PlayerState {
   map: SharedPayload['map'];
-  territories?: TerritoryView[];
+  regions?: RegionView[];
   layers: SharedPayload['layers'];
   features: Feature[];
   assets: Asset[];
@@ -374,8 +391,9 @@ export interface PlayerState {
   tech: TechItem[];
   tech_assets: Asset[];
   /** Spawn zones that apply to this player. */
-  /** country: a held country (shape filled in from countries.json on arrival). */
-  spawn_zones: (Pick<SpawnZone, 'id' | 'name' | 'zone'> & { country?: boolean })[];
+  spawn_zones: Pick<SpawnZone, 'id' | 'name' | 'zone'>[];
+  /** First-capture bonuses credited to this player. */
+  ledger?: { turn: number; spawn: number; note: string | null }[];
   /** This player's own units that are spawn points, where they stand now. */
   spawn_points: { feature_id: string; center: Pos; radius_m: number; name: string; item_id: string }[];
   combat: PlayerCombat;
@@ -391,7 +409,7 @@ export interface SnapshotPayload {
   features: Feature[];
   assets: Asset[];
   viewing: number;
-  territories?: TerritoryView[];
+  regions?: RegionView[];
 }
 
 // ---------------------------------------------------------------------------
@@ -473,7 +491,9 @@ export interface CombatAdmin {
 /** A player's view of combat: exact for own units, a band for others within intel range. */
 export interface PlayerCombat {
   intel_km: number;
-  /** Ships stay at sea and ground units on land (when countries are loaded). */
+  /** Facilities (buildings) only in regions the player or their team owns (when regions are in play). */
+  build_regions?: boolean;
+  /** Ships stay at sea and ground units on land (when regions are in play). */
   sea_check?: boolean;
   own: Record<string, { template: string; category: string; max: number; strength: number; experience: number; stationary_turns: number; engaged: boolean;
     radar_aa?: boolean; anti_air?: boolean; emit?: boolean;
@@ -488,8 +508,9 @@ export interface CombatReport {
   own: { id: string; name: string; max: number; before: number; after: number; destroyed: boolean; fired: boolean; hit: boolean; recovered: number }[];
   engagements: { id: string; status: string; new: boolean; end_reason: string | null; rounds: number; own: string[]; others: { name: string; band: string | null }[] }[];
   air?: AirReport;
-  /** Countries (and airbases in them) that changed hands at this push. */
-  territory?: { name: string; to_name: string | null; from_name?: string | null; base?: string; base_action?: 'captured' | 'destroyed' }[];
+  /** Regions that changed hands at this push, first-capture bonuses, and countries that surrendered. */
+  regions?: { flips: { name: string; capital: boolean; bonus: number; to: string | null; to_name: string | null; from_name: string | null }[];
+    surrenders: { country: string; capital: string; regions: number; to_name: string | null }[] };
 }
 
 export interface AirReport {

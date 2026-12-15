@@ -47,8 +47,8 @@ export interface CombatSettings {
   land_snap_km: number;
   grounded_turns: number;
   return_salvo: number;
-  capture_turns: number;
-  capture_bases: 'capture' | 'destroy';
+  region_bonus_sp: number;
+  build_in_owned_regions: boolean;
   sea_check: boolean;
 }
 
@@ -64,7 +64,7 @@ export const DEFAULT_SETTINGS: CombatSettings = {
   hit_min: 5, hit_max: 95, dark_penalty: 0.5,
   mutual_support_km: 25, refuel_radius_km: 50, refuel_per_aircraft: 2, tankers_refuel_tankers: false,
   land_snap_km: 5, grounded_turns: 1, return_salvo: 2,
-  capture_turns: 1, capture_bases: 'capture', sea_check: true,
+  region_bonus_sp: 10, build_in_owned_regions: true, sea_check: true,
 };
 
 export interface WeaponIn {

@@ -25,8 +25,9 @@ import { TechDialog, type TechTab } from './TechDialog';
 import { CombatDialog, type CombatTab } from './CombatDialog';
 import { AirDialog, type AirTab } from './AirDialog';
 import { setTerrain } from '../lib/terrainLayer';
-import { setTerritories } from '../lib/territoryLayer';
-import { TerritoryDialog } from './TerritoryDialog';
+import { setRegions } from '../lib/regionLayer';
+import { RegionLegend } from '../lib/RegionLegend';
+import { RegionsDialog } from './RegionsDialog';
 import { TerrainLegend } from '../lib/TerrainLegend';
 import { TurnPanel } from './TurnPanel';
 import { useEd, type Tool } from './store';
@@ -125,21 +126,23 @@ function Workspace({ backend, who, meta, maps, setMaps, onSignOut, onSwitch, onP
     useEd.setState({ combat: c });
   }, [backend, meta.id]);
   const [terrainRev, setTerrainRev] = useState(0);
-  const [territoryOpen, setTerritoryOpen] = useState(false);
-  const refreshTerritory = useCallback(async () => {
-    useEd.setState({ territories: await backend.getTerritories(meta.id) });
+  const [regionsOpen, setRegionsOpen] = useState(false);
+  const refreshRegions = useCallback(async () => {
+    useEd.setState({ regions: await backend.getRegions(meta.id) });
   }, [backend, meta.id]);
-  // Countries in play: reloaded after every push and rollback (the history grows); a past turn shows its own holders.
+  // Regions: reloaded after every push and rollback (the history grows); a past turn shows its own owners.
   const historyLen = useEd((s) => s.bundle?.history.length ?? 0);
   useEffect(() => {
-    void refreshTerritory().catch(() => {});
-  }, [refreshTerritory, historyLen]);
-  const territories = useEd((s) => s.territories);
-  const viewingTerr = useEd((s) => s.viewing?.territories);
+    void refreshRegions().catch(() => {});
+  }, [refreshRegions, historyLen]);
+  const liveRegions = useEd((s) => s.regions?.regions);
+  const pastRegions = useEd((s) => s.viewing?.regions);
   const isViewing = useEd((s) => !!s.viewing);
+  const showRegions = useEd((s) => s.showRegions);
+  const shownRegions = isViewing ? pastRegions : liveRegions;
   useEffect(() => {
-    if (map) void setTerritories(map, isViewing ? viewingTerr : territories);
-  }, [map, territories, viewingTerr, isViewing]);
+    if (map) void setRegions(map, shownRegions, showRegions);
+  }, [map, shownRegions, showRegions]);
   // Terrain overlay: loaded when shown, reloaded after a (re)generation.
   useEffect(() => {
     if (!map) return;
@@ -370,7 +373,10 @@ function Workspace({ backend, who, meta, maps, setMaps, onSignOut, onSwitch, onP
         <button type="button" className="btn" title="Tech tree, player points and spawn zones" onClick={() => (useEd.setState({ zoneDraw: false }), setTeching('tree'))}>Tech</button>
         <button type="button" className="btn" title="Unit templates, weapons, combat settings, terrain, sandbox" onClick={() => setFighting('units')}>Combat</button>
         <button type="button" className="btn" title="Squadrons, airframes, roles, missiles, countermeasures, air settings, air sandbox" onClick={() => setFlying('squadrons')}>Air</button>
-        <button type="button" className="btn" title="Countries in play, who holds them, spawn zones, capture rules" onClick={() => setTerritoryOpen(true)}>Territory</button>
+        <button type="button" className="btn" title="States and provinces in play: generate, starting owners, capitals, bonuses, overrides" onClick={() => setRegionsOpen(true)}>Regions</button>
+        {(liveRegions?.length ?? 0) > 0 && (
+          <button type="button" className={`btn${showRegions ? ' on' : ''}`} aria-pressed={showRegions} title="Show or hide region owners and front lines" onClick={() => useEd.setState({ showRegions: !showRegions })}>Map: regions</button>
+        )}
         {airSides.length > 0 && (
           <select className="compact" aria-label="Radar coverage on the map" title="Show one side's radar coverage (what it can see, at signature 1)" value={airCoverage ?? ''}
             onChange={(e) => useEd.setState({ airCoverage: e.target.value || null })}>
@@ -412,6 +418,7 @@ function Workspace({ backend, who, meta, maps, setMaps, onSignOut, onSwitch, onP
         ) : null}
         {toast && <div className="toast" role="status">{toast}</div>}
         {showTerrain && <TerrainLegend multipliers={combat?.settings.terrain} empty={terrainEmpty} />}
+        {showRegions && <RegionLegend regions={shownRegions} />}
       </main>
 
       <aside className="right">
@@ -446,7 +453,7 @@ function Workspace({ backend, who, meta, maps, setMaps, onSignOut, onSwitch, onP
           prepare={() => st().select([])} onClose={() => setExporting(false)}
         />
       )}
-      {territoryOpen && <TerritoryDialog backend={backend} map={meta} mapView={map} refresh={async () => { await Promise.all([refreshTerritory(), refreshCombat()]); }} onClose={() => setTerritoryOpen(false)} />}
+      {regionsOpen && <RegionsDialog backend={backend} map={meta} mapView={map} refresh={async () => { await Promise.all([refreshRegions(), refreshCombat()]); }} onClose={() => setRegionsOpen(false)} />}
       {flying && <AirDialog backend={backend} map={meta} tab={flying} focus={airFocus} refresh={refreshAir} onClose={() => (setFlying(null), setAirFocus(null), void refreshAir().catch(() => {}))} />}
       {fighting && (
         <CombatDialog backend={backend} map={meta} tab={fighting} getMap={() => map} refresh={refreshCombat}
